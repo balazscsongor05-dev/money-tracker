@@ -1,23 +1,29 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.0';
+const APP_VERSION = '1.1';
 const IGN = 'Internal (ignored)';
+const BASE = 'HUF'; // all totals are shown in forints
 
+// Kinds: expense = spending, income, invest = money put into (or taken out of) investments, ignore = own money moving.
+const KIND_LABEL = { expense: 'Spending', income: 'Income', invest: 'Investing', ignore: 'Not counted' };
 const DEFAULT_CATEGORIES = [
   ['Groceries', 'expense'], ['Eating out', 'expense'], ['Transport', 'expense'], ['Shopping', 'expense'],
   ['Bills & utilities', 'expense'], ['Subscriptions', 'expense'], ['Health & beauty', 'expense'],
   ['Travel', 'expense'], ['Entertainment', 'expense'], ['Cash', 'expense'], ['Transfers out', 'expense'], ['Other', 'expense'],
-  ['Salary', 'income'], ['Transfers in', 'income'], ['Top-ups', 'income'], ['Refunds', 'income'], ['Other income', 'income'],
-  [IGN, 'ignore']
+  ['Salary', 'income'], ['Transfers in', 'income'], ['Refunds', 'income'], ['Other income', 'income'],
+  ['Investments', 'invest'],
+  ['Top-ups', 'ignore'], [IGN, 'ignore']
 ].map(([name, kind]) => ({ name, kind }));
 
 // First match wins. Keywords match whole words in the description, case-insensitive.
 const DEFAULT_RULES = [
   ['pocket', IGN], ['savings vault', IGN], ['to savings', IGN], ['from savings', IGN],
+  ['lightyear', 'Investments'], ['invest', 'Investments'], ['investment', 'Investments'], ['investments', 'Investments'],
+  ['brokerage', 'Investments'],
   ['salary', 'Salary'], ['payroll', 'Salary'], ['munkabér', 'Salary'], ['bér', 'Salary'],
   ['bolt food', 'Eating out'], ['uber eats', 'Eating out'], ['wolt', 'Eating out'], ['foodora', 'Eating out'],
   ['foodpanda', 'Eating out'], ['mcdonalds', 'Eating out'], ['mcdonald\'s', 'Eating out'], ['burger king', 'Eating out'],
-  ['kfc', 'Eating out'], ['starbucks', 'Eating out'], ['costa', 'Eating out'], ['restaurant', 'Eating out'],
+  ['kfc', 'Eating out'], ['starbucks', 'Eating out'], ['costa coffee', 'Eating out'], ['restaurant', 'Eating out'],
   ['étterem', 'Eating out'], ['cafe', 'Eating out'], ['kávézó', 'Eating out'], ['pizza', 'Eating out'],
   ['tesco', 'Groceries'], ['lidl', 'Groceries'], ['aldi', 'Groceries'], ['spar', 'Groceries'], ['auchan', 'Groceries'],
   ['penny', 'Groceries'], ['coop', 'Groceries'], ['cba', 'Groceries'], ['príma', 'Groceries'], ['kaufland', 'Groceries'],
@@ -25,7 +31,7 @@ const DEFAULT_RULES = [
   ['bkk', 'Transport'], ['máv', 'Transport'], ['mav', 'Transport'], ['volán', 'Transport'], ['parking', 'Transport'],
   ['parkolás', 'Transport'], ['taxi', 'Transport'],
   ['netflix', 'Subscriptions'], ['spotify', 'Subscriptions'], ['youtube', 'Subscriptions'], ['disney', 'Subscriptions'],
-  ['hbo', 'Subscriptions'], ['icloud', 'Subscriptions'], ['apple.com', 'Subscriptions'], ['google', 'Subscriptions'],
+  ['hbo', 'Subscriptions'], ['icloud', 'Subscriptions'], ['apple.com', 'Subscriptions'], ['google one', 'Subscriptions'], ['google storage', 'Subscriptions'],
   ['amazon prime', 'Subscriptions'], ['chatgpt', 'Subscriptions'], ['openai', 'Subscriptions'],
   ['claude.ai', 'Subscriptions'], ['anthropic', 'Subscriptions'],
   ['amazon', 'Shopping'], ['zara', 'Shopping'], ['h&m', 'Shopping'], ['ikea', 'Shopping'], ['decathlon', 'Shopping'],
@@ -36,8 +42,10 @@ const DEFAULT_RULES = [
   ['pharmacy', 'Health & beauty'], ['patika', 'Health & beauty'], ['gyógyszertár', 'Health & beauty'],
   ['dm', 'Health & beauty'], ['rossmann', 'Health & beauty'], ['müller', 'Health & beauty'], ['gym', 'Health & beauty'],
   ['airbnb', 'Travel'], ['booking.com', 'Travel'], ['ryanair', 'Travel'], ['wizz', 'Travel'], ['hotel', 'Travel'],
-  ['cinema', 'Entertainment'], ['mozi', 'Entertainment'], ['steam', 'Entertainment'], ['playstation', 'Entertainment'], ['ticket', 'Entertainment']
+  ['cinema', 'Entertainment'], ['mozi', 'Entertainment'], ['steam', 'Entertainment'], ['playstation', 'Entertainment'], ['jegy.hu', 'Entertainment'], ['tixa', 'Entertainment'], ['eventim', 'Entertainment']
 ].map(([kw, cat]) => ({ kw, cat }));
+// Default rules from version 1.0 that matched too much; removed from saved rule lists on upgrade.
+const RETIRED_RULES = [['google', 'Subscriptions'], ['costa', 'Eating out'], ['ticket', 'Entertainment']];
 
 /* ---------- Storage (IndexedDB on the phone) ---------- */
 const idb = (() => {
@@ -57,21 +65,33 @@ const idb = (() => {
 })();
 
 function freshState() {
-  return { version: 2, txs: [], rules: DEFAULT_RULES.slice(), categories: DEFAULT_CATEGORIES.slice(), currency: null };
+  return { version: 3, txs: [], rules: DEFAULT_RULES.map(r => ({ ...r })), categories: DEFAULT_CATEGORIES.map(c => ({ ...c })), fx: {} };
 }
 function migrate(s) {
   if (!s || !Array.isArray(s.txs)) return freshState();
-  if (!Array.isArray(s.rules)) s.rules = DEFAULT_RULES.slice();
-  if (!Array.isArray(s.categories)) s.categories = DEFAULT_CATEGORIES.slice();
-  s.version = 2;
+  if (!Array.isArray(s.rules)) s.rules = DEFAULT_RULES.map(r => ({ ...r }));
+  if (!Array.isArray(s.categories)) s.categories = DEFAULT_CATEGORIES.map(c => ({ ...c }));
+  if (!s.fx || typeof s.fx !== 'object') s.fx = {};
+  if ((s.version || 1) < 3) {
+    // 1.1: Investing type, top-ups no longer count as income, narrower default rules.
+    for (const c of DEFAULT_CATEGORIES) if (!s.categories.some(x => x.name === c.name)) s.categories.push({ ...c });
+    const top = s.categories.find(c => c.name === 'Top-ups');
+    if (top && top.kind === 'income') top.kind = 'ignore';
+    s.rules = s.rules.filter(r => !RETIRED_RULES.some(([kw, cat]) => r.kw === kw && r.cat === cat));
+    for (const r of DEFAULT_RULES) if (!s.rules.some(x => x.kw === r.kw)) s.rules.push({ ...r });
+    delete s.currency;
+  }
+  s.version = 3;
   return s;
 }
 let state = freshState();
-let saveTimer;
-function save() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => idb.set('state', state).catch(e => toast('Could not save: ' + e.message, true)), 100);
-}
+let saveTimer = null;
+const writeNow = () => { saveTimer = null; idb.set('state', state).catch(e => toast('Could not save: ' + esc(e.message), true)); };
+function save() { clearTimeout(saveTimer); saveTimer = setTimeout(writeNow, 100); }
+// Don't lose the last change if the app is closed right after it.
+const flushSave = () => { if (saveTimer) { clearTimeout(saveTimer); writeNow(); } };
+addEventListener('pagehide', flushSave);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSave(); });
 
 const ui = { month: null, catFilter: null, search: '', lastTab: null };
 
@@ -104,7 +124,7 @@ function catOf(t) {
   return t.amount > 0 ? 'Other income' : 'Other';
 }
 const ZERO_DEC = ['HUF', 'JPY', 'KRW', 'ISK', 'CLP', 'VND'];
-function fmt(v, cur = state.currency) {
+function fmt(v, cur = BASE) {
   const z = ZERO_DEC.includes(cur);
   try {
     return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur, minimumFractionDigits: z ? 0 : 2, maximumFractionDigits: z ? 0 : 2 }).format(v);
@@ -125,6 +145,55 @@ function addMonths(m, n) {
   const d = new Date(y, mo - 1 + n, 1);
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
 }
+function shiftDay(d, n) {
+  const [y, m, dd] = d.split('-').map(Number), x = new Date(Date.UTC(y, m - 1, dd + n));
+  return x.toISOString().slice(0, 10);
+}
+const todayISO = () => { const n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); };
+
+/* ---------- Exchange rates (ECB daily rates via frankfurter.dev; only currency codes and dates are sent) ---------- */
+let fxDates = {}; // currency -> sorted list of dates with a rate (rebuilt when rates change)
+function rateOn(cur, date) {
+  const f = state.fx[cur]; if (!f) return null;
+  const ds = fxDates[cur] || (fxDates[cur] = Object.keys(f.rates).sort());
+  if (!ds.length) return null;
+  let lo = 0, hi = ds.length - 1, best = 0; // latest rate on or before the date (weekends use Friday's)
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (ds[mid] <= date) { best = mid; lo = mid + 1; } else hi = mid - 1; }
+  return f.rates[ds[best]];
+}
+// Amount in HUF, or null if the rate isn't known yet (e.g. offline right after importing).
+function hufOf(t) {
+  if (t.currency === BASE) return t.amount;
+  const r = rateOn(t.currency, t.date);
+  return r == null ? null : Math.round(t.amount * r);
+}
+const fxFailed = new Set();
+async function ensureRates() {
+  const need = {};
+  for (const t of state.txs) {
+    if (t.currency === BASE || fxFailed.has(t.currency)) continue;
+    const n = need[t.currency] || (need[t.currency] = { min: t.date, max: t.date });
+    if (t.date < n.min) n.min = t.date; if (t.date > n.max) n.max = t.date;
+  }
+  let changed = false;
+  for (const [cur, { min, max }] of Object.entries(need)) {
+    const f = state.fx[cur];
+    if (f && f.from <= min && f.to >= max) continue;
+    const from = shiftDay(f && f.from < min ? f.from : min, -7), today = todayISO();
+    const hi = f && f.to > max ? f.to : max, to = hi > today ? today : hi;
+    try {
+      const r = await fetch(`https://api.frankfurter.dev/v2/rates?base=${encodeURIComponent(cur)}&quotes=${BASE}&from=${from}&to=${to}`);
+      if (!r.ok) throw new Error(r.status);
+      const rows = await r.json();
+      if (!Array.isArray(rows) || !rows.length) throw new Error('no rates');
+      const rates = f ? f.rates : {};
+      rows.forEach(x => { if (x.date && x.rate > 0) rates[x.date] = x.rate; });
+      state.fx[cur] = { from, to, rates }; delete fxDates[cur]; changed = true;
+    } catch (e) { fxFailed.add(cur); }
+  }
+  if (changed) { save(); render(); }
+}
+
 function toast(html, isError) {
   const n = $('#toast');
   n.innerHTML = html; n.className = isError ? 'error' : ''; n.hidden = false;
@@ -168,7 +237,8 @@ function parseDate(s) {
   if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
   return null;
 }
-function importRevolut(text, stats) {
+// Reads one Revolut CSV and returns the new transactions. `seen` holds ids already imported (or earlier in this batch).
+function parseRevolut(text, stats, seen) {
   const rows = parseCSV(text);
   if (rows.length < 2) throw new Error('The file is empty.');
   const h = rows[0].map(x => x.trim().toLowerCase());
@@ -179,7 +249,7 @@ function importRevolut(text, stats) {
   if (iDate < 0 || iDesc < 0 || iAmt < 0) {
     throw new Error('This doesn\'t look like a Revolut account statement (CSV from the "Excel" option).');
   }
-  const existing = new Set(state.txs.map(t => t.id));
+  const out = [];
   for (const r of rows.slice(1)) {
     const g = i => (i >= 0 && r[i] != null ? r[i].trim() : '');
     const st = g(iState).toUpperCase();
@@ -191,27 +261,32 @@ function importRevolut(text, stats) {
     if (!date || isNaN(amt)) { stats.bad++; continue; }
     const t = { date, desc: g(iDesc) || '(no description)', amount: round2(amt - fee), currency: (g(iCur) || 'HUF').toUpperCase(), type: g(iType).toUpperCase() };
     t.id = [g(iDate), t.desc, g(iAmt), t.currency, t.type].join('|');
-    if (existing.has(t.id)) { stats.dup++; continue; }
-    existing.add(t.id); state.txs.push(t); stats.added++;
+    if (seen.has(t.id)) { stats.dup++; continue; }
+    seen.add(t.id); out.push(t); stats.added++;
   }
+  return out;
 }
 const newStats = () => ({ added: 0, dup: 0, notDone: 0, otherProduct: 0, bad: 0 });
+// All or nothing: if any file can't be read, nothing is added.
 async function importFiles(files) {
-  const stats = newStats();
-  try {
-    for (const f of files) {
+  const stats = newStats(), seen = new Set(state.txs.map(t => t.id)), batch = [];
+  for (const f of files) {
+    try {
       if (/\.pdf$/i.test(f.name)) throw new Error('That\'s a PDF. For your Revolut account, export the statement in the "Excel" format (a .csv file). Investment PDFs come in a later version.');
-      importRevolut(await f.text(), stats);
+      batch.push(...parseRevolut(await f.text(), stats, seen));
+    } catch (e) {
+      toast(`${files.length > 1 ? `<b>${esc(f.name)}</b>: ` : ''}${esc(e.message)}${files.length > 1 ? ' Nothing was imported.' : ''}`, true);
+      return;
     }
-  } catch (e) { toast(esc(e.message), true); return; }
-  afterImport(stats);
+  }
+  afterImport(batch, stats);
 }
-function afterImport(stats) {
+function afterImport(batch, stats) {
+  state.txs.push(...batch);
   state.txs.sort((a, b) => a.date.localeCompare(b.date));
-  const curs = currencies();
-  if (!state.currency || !curs.includes(state.currency)) state.currency = curs.includes('HUF') ? 'HUF' : (curs[0] || null);
   ui.month = months()[0] || null;
   save();
+  ensureRates();
   const extra = [];
   if (stats.dup) extra.push(`${stats.dup} already imported`);
   if (stats.notDone) extra.push(`${stats.notDone} pending or declined`);
@@ -229,17 +304,22 @@ function currencies() {
   return Object.keys(c).sort((a, b) => c[b] - c[a]);
 }
 function months() {
-  return [...new Set(state.txs.filter(t => t.currency === state.currency).map(t => t.date.slice(0, 7)))].sort().reverse();
+  return [...new Set(state.txs.map(t => t.date.slice(0, 7)))].sort().reverse();
 }
+// Totals in HUF. Net = income − spending; money moved into investments is part of what you kept (shown as `inv`).
 function monthStats(m) {
-  const txs = state.txs.filter(t => t.currency === state.currency && t.date.startsWith(m));
-  let inc = 0, sp = 0; const byCat = {}, counts = {};
+  const txs = state.txs.filter(t => t.date.startsWith(m));
+  let inc = 0, sp = 0, inv = 0, unconv = 0; const byCat = {}, counts = {};
   for (const t of txs) {
     const c = catOf(t), k = kindOf(c);
-    if (k === 'income') inc += t.amount;
-    else if (k === 'expense') { sp -= t.amount; byCat[c] = (byCat[c] || 0) - t.amount; counts[c] = (counts[c] || 0) + 1; }
+    if (k === 'ignore' || !k) continue;
+    const v = hufOf(t);
+    if (v == null) { unconv++; continue; }
+    if (k === 'income') inc += v;
+    else if (k === 'invest') inv -= v;
+    else { sp -= v; byCat[c] = (byCat[c] || 0) - v; counts[c] = (counts[c] || 0) + 1; }
   }
-  return { txs, inc: round2(inc), sp: round2(sp), net: round2(inc - sp), byCat, counts, has: txs.length > 0 };
+  return { txs, inc: round2(inc), sp: round2(sp), inv: round2(inv), net: round2(inc - sp), byCat, counts, unconv, has: txs.length > 0 };
 }
 
 /* ---------- Chart geometry ---------- */
@@ -372,6 +452,8 @@ function renderOverview(view) {
 
   let sum = `You received <b>${esc(fmt(s.inc))}</b> and spent <b>${esc(fmt(s.sp))}</b>, `;
   sum += s.net >= 0 ? `keeping <b>${esc(fmt(s.net))}</b>${rate != null ? ` (${pct(rate)} of income)` : ''}.` : `which is <b>${esc(fmt(-s.net))}</b> more than came in.`;
+  if (s.inv > 0) sum += s.net >= 0 ? ` Of that, <b>${esc(fmt(s.inv))}</b> went into investments.` : ` You also put <b>${esc(fmt(s.inv))}</b> into investments.`;
+  else if (s.inv < 0) sum += ` You also took <b>${esc(fmt(-s.inv))}</b> out of investments.`;
   if (cats.length) sum += ` Biggest category: <b>${esc(cats[0][0])}</b>, ${esc(fmt(cats[0][1]))} (${pct(cats[0][1] / s.sp)}).`;
   if (p.has && p.sp > 0) {
     const d = (s.sp - p.sp) / p.sp;
@@ -379,14 +461,15 @@ function renderOverview(view) {
   }
   const now = new Date(), curM = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
   if (ui.month === curM) sum += ' <span class="muted">This month isn\'t over yet.</span>';
-  const top = s.txs.filter(t => kindOf(catOf(t)) === 'expense' && t.amount < 0).sort((a, b) => a.amount - b.amount).slice(0, 5);
+  if (s.unconv) sum += ` <span class="muted">${s.unconv} transaction${s.unconv === 1 ? '' : 's'} in other currencies ${s.unconv === 1 ? 'isn\'t' : 'aren\'t'} counted yet: exchange rates need an internet connection.</span>`;
+  const top = s.txs.filter(t => kindOf(catOf(t)) === 'expense' && hufOf(t) < 0).sort((a, b) => hufOf(a) - hufOf(b)).slice(0, 5);
 
   view.innerHTML = `
     <p class="summary">${sum}</p>
     <div class="tiles">
       <div class="tile"><div class="label">Income</div><div class="value">${esc(fmt(s.inc))}</div>${deltaHtml(s.inc, p.has ? p.inc : null, true, prevLabel)}</div>
       <div class="tile"><div class="label">Spending</div><div class="value">${esc(fmt(s.sp))}</div>${deltaHtml(s.sp, p.has ? p.sp : null, false, prevLabel)}</div>
-      <div class="tile"><div class="label">Net (kept)</div><div class="value">${esc(fmt(s.net))}</div>${deltaHtml(s.net, p.has ? p.net : null, true, prevLabel)}</div>
+      <div class="tile"><div class="label">Net (kept)</div><div class="value">${esc(fmt(s.net))}</div>${deltaHtml(s.net, p.has ? p.net : null, true, prevLabel)}${s.inv > 0 ? `<div class="delta">incl. ${esc(fmt(s.inv))} invested</div>` : ''}</div>
       <div class="tile"><div class="label">Savings rate</div><div class="value">${rate != null ? pct(rate) : '–'}</div>${rate != null ? deltaHtml(rate, prate, true, prevLabel, true) : '<div class="delta">No income</div>'}</div>
     </div>
     <section class="card"><h2>Spending by category</h2><div class="chart" id="catChart"></div><p class="hint">Tap a category to see its transactions.</p></section>
@@ -397,14 +480,14 @@ function renderOverview(view) {
       <div class="detail" id="trendDetail"></div>
       <details><summary>Last 12 months as a table</summary><div id="trendTable"></div></details>
     </section>
-    <section class="card"><h2>Biggest expenses</h2>${top.length ? '<ul class="list">' + top.map(t => `<li><div><div class="desc">${esc(t.desc)}</div><div class="meta">${esc(dayLabel(t.date))} · ${esc(catOf(t))}</div></div><span class="amt">${esc(fmt(-t.amount))}</span></li>`).join('') + '</ul>' : '<p class="muted">None.</p>'}</section>`;
+    <section class="card"><h2>Biggest expenses</h2>${top.length ? '<ul class="list">' + top.map(t => `<li><div><div class="desc">${esc(t.desc)}</div><div class="meta">${esc(dayLabel(t.date))} · ${esc(catOf(t))}${t.currency !== BASE ? ` · ${esc(fmt(-t.amount, t.currency))}` : ''}</div></div><span class="amt">${esc(fmt(-hufOf(t)))}</span></li>`).join('') + '</ul>' : '<p class="muted">None.</p>'}</section>`;
   categoryChart($('#catChart'), s);
   trendChart($('#trendChart'), $('#trendDetail'), $('#trendTable'));
 }
 
 function catSelect(value, attrs = '', cls = 'catsel') {
   const grp = k => state.categories.filter(c => c.kind === k).map(c => `<option ${c.name === value ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
-  return `<select class="${cls}" ${attrs}><optgroup label="Spending">${grp('expense')}</optgroup><optgroup label="Income">${grp('income')}</optgroup><optgroup label="Not counted">${grp('ignore')}</optgroup></select>`;
+  return `<select class="${cls}" ${attrs}>${Object.entries(KIND_LABEL).map(([k, label]) => `<optgroup label="${label}">${grp(k)}</optgroup>`).join('')}</select>`;
 }
 
 function renderTransactions(view) {
@@ -426,11 +509,12 @@ function renderTxList() {
   for (const t of rows) {
     if (t.date !== lastDate) { if (lastDate) html += '</ul>'; html += `<div class="daterow">${esc(dayLabel(t.date, true))}</div><ul class="list">`; lastDate = t.date; }
     const c = catOf(t);
-    html += `<li class="${kindOf(c) === 'ignore' ? 'ignored' : ''}"><div><div class="desc">${esc(t.desc)}</div><div class="meta">${catSelect(c, `data-id="${esc(t.id)}" aria-label="Category"`)}</div></div>
-      <span class="amt ${t.amount > 0 ? 'pos' : ''}">${t.amount > 0 ? '+' : ''}${esc(fmt(t.amount))}</span></li>`;
+    const foreign = t.currency !== BASE, huf = hufOf(t);
+    html += `<li class="${kindOf(c) === 'ignore' ? 'ignored' : ''}"><div><div class="desc">${esc(t.desc)}</div><div class="meta">${catSelect(c, `data-id="${esc(t.id)}" aria-label="Category"`)}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}</div></div>
+      <span class="amt ${t.amount > 0 ? 'pos' : ''}">${t.amount > 0 ? '+' : ''}${esc(fmt(t.amount, t.currency))}</span></li>`;
   }
   if (lastDate) html += '</ul>';
-  const total = rows.reduce((a, t) => a + (kindOf(catOf(t)) === 'ignore' ? 0 : t.amount), 0);
+  const total = rows.reduce((a, t) => a + (kindOf(catOf(t)) === 'ignore' ? 0 : (hufOf(t) || 0)), 0);
   $('#txList').innerHTML = rows.length
     ? html + `<p class="hint">${rows.length} transaction${rows.length === 1 ? '' : 's'} · total ${esc(fmt(total))}</p>`
     : '<p class="muted" style="margin-top:.8rem">No matching transactions.</p>';
@@ -473,8 +557,7 @@ function renderSettings(view) {
       </ol>
       <button class="primary" style="width:100%" data-action="import">Import statement</button>
     </section>
-    ${curs.length > 1 ? `<section class="card"><h2>Currency</h2><p class="muted small">Your account has several currencies. Reports show one at a time; combining them comes with the investments update.</p>
-      <select class="field" id="curSel">${curs.map(c => `<option ${c === state.currency ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></section>` : ''}
+    ${curs.some(c => c !== BASE) ? `<section class="card"><h2>Other currencies</h2><p class="muted small">You have transactions in ${esc(curs.filter(c => c !== BASE).join(', '))}. They're converted to forints with the European Central Bank's rate for that day, fetched from frankfurter.dev (only currency codes and dates are sent). Currency exchanges inside Revolut are not counted.</p></section>` : ''}
     <section class="card">
       <h2>Your data</h2>
       <p class="muted small">${state.txs.length} transactions, stored only on this phone. Back up now and then (for example to iCloud Drive) so you don't lose them if you lose or replace your phone.</p>
@@ -498,20 +581,23 @@ function renderSettings(view) {
     ${standalone ? '' : `<section class="card"><h2>Install on your iPhone</h2><ol class="steps"><li>Open this page in <b>Safari</b>.</li><li>Tap the <b>Share</b> button, then <b>Add to Home Screen</b>.</li><li>Open Money from your home screen. It works offline too.</li></ol></section>`}
     <p class="muted small center">Money Tracker ${APP_VERSION}</p>`;
   wireActions(view);
-  if ($('#curSel')) $('#curSel').onchange = e => { state.currency = e.target.value; ui.month = null; ui.catFilter = null; save(); render(); };
   $('#backupBtn').onclick = backup;
   $('#restoreBtn').onclick = () => $('#restoreFile').click();
   $('#clearBtn').onclick = () => {
     if (!state.txs.length) return toast('There are no transactions to delete.');
     if (!confirm(`Delete all ${state.txs.length} transactions from this phone? Your category rules are kept.`)) return;
-    state.txs = []; state.currency = null; ui.month = null; ui.catFilter = null; save(); render(); toast('All transactions deleted.');
+    state.txs = []; ui.month = null; ui.catFilter = null; save(); render(); toast('All transactions deleted.');
   };
   $('#ruleForm').onsubmit = e => {
     e.preventDefault();
-    state.rules.unshift({ kw: $('#ruleKw').value.trim().toLowerCase(), cat: $('#ruleCat').value });
-    save(); render(); toast('Rule added.');
+    const kw = $('#ruleKw').value.trim().toLowerCase();
+    if (!kw) return;
+    const replaced = state.rules.some(r => r.kw === kw);
+    state.rules = state.rules.filter(r => r.kw !== kw); // one rule per keyword; the new one wins
+    state.rules.unshift({ kw, cat: $('#ruleCat').value });
+    save(); render(); toast(replaced ? 'Rule updated.' : 'Rule added.');
   };
-  $('#resetRules').onclick = () => { if (confirm('Replace your rules with the default list?')) { state.rules = DEFAULT_RULES.slice(); save(); render(); } };
+  $('#resetRules').onclick = () => { if (confirm('Replace your rules with the default list?')) { state.rules = DEFAULT_RULES.map(r => ({ ...r })); save(); render(); } };
   view.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { state.rules.splice(+b.dataset.del, 1); save(); render(); });
 }
 
@@ -541,7 +627,7 @@ $('#restoreFile').onchange = async e => {
     const s = JSON.parse(await f.text());
     if (!Array.isArray(s.txs)) throw new Error();
     if (!confirm(`Replace everything in the app with this backup (${s.txs.length} transactions)?`)) return;
-    state = migrate(s); ui.month = null; save(); render(); toast(`Restored ${s.txs.length} transactions.`);
+    state = migrate(s); fxDates = {}; ui.month = null; save(); render(); ensureRates(); toast(`Restored ${s.txs.length} transactions.`);
   } catch (err) { toast('That file is not a Money Tracker backup.', true); }
 };
 $('#file').onchange = e => { const files = [...e.target.files]; e.target.value = ''; if (files.length) importFiles(files); };
@@ -576,16 +662,15 @@ function loadDemo() {
     add(20, 'ATM', 'Cash withdrawal at ATM', '-30000');
     add(22, 'CARD_PAYMENT', 'Cinema City', '-' + amt(2500, 6000));
     add(24, 'TOPUP', 'Top-Up by *4821', '40000');
-    if (k === 1) { add(10, 'CARD_PAYMENT', 'Wizz Air', '-45000'); add(11, 'CARD_PAYMENT', 'Airbnb', '-110000'); }
+    add(4, 'TRANSFER', 'To Lightyear', '-40000');
+    if (k === 1) { add(10, 'CARD_PAYMENT', 'Wizz Air', '-45000'); add(11, 'CARD_PAYMENT', 'Airbnb', '-110000'); add(13, 'CARD_PAYMENT', 'Hotel Sacher Wien', '-180.00', 'EUR'); }
     if (k === 3) add(16, 'REFUND', 'eMAG', '8000');
     add(26, 'EXCHANGE', 'Exchanged to EUR', '-20000');
     add(26, 'EXCHANGE', 'Exchanged from HUF', '50.00', 'EUR');
     if (k === 0) add(last, 'CARD_PAYMENT', 'Lidl', '-6400', 'HUF', 'PENDING');
   }
   const stats = newStats();
-  importRevolut(lines.join('\n'), stats);
-  state.currency = 'HUF';
-  afterImport(stats);
+  afterImport(parseRevolut(lines.join('\n'), stats, new Set(state.txs.map(t => t.id))), stats);
 }
 
 /* ---------- Start ---------- */
@@ -597,6 +682,8 @@ let resizeT; addEventListener('resize', () => { clearTimeout(resizeT); resizeT =
   try { state = migrate(await Promise.race([idb.get('state'), timeout])); }
   catch (e) { toast('Storage is unavailable, so data won\'t be kept after closing. (Private browsing?)', true); }
   render();
+  ensureRates();
+  addEventListener('online', () => { fxFailed.clear(); ensureRates(); });
   window.appReady = true;
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
