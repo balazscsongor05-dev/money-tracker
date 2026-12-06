@@ -574,7 +574,7 @@ function renderTxList() {
   const rows = monthStats(ui.month).txs
     .filter(t => (!ui.catFilter || catOf(t) === ui.catFilter) && (!q || t.desc.toLowerCase().includes(q) || itemHit(recOf[t.id])))
     .map(t => ({ t, r: recOf[t.id], date: t.date }));
-  // Receipts paid some other way (cash, another card) have no Revolut payment: list them on their own.
+  // Receipts whose Revolut payment isn't imported yet (or that were paid in cash) are listed on their own.
   const txIds = new Set(state.txs.map(t => t.id));
   state.receipts.filter(r => r.date.startsWith(ui.month) && !(r.txId && txIds.has(r.txId)))
     .filter(r => (!ui.catFilter || ui.catFilter === 'Groceries') && (!q || 'lidl'.includes(q) || itemHit(r)))
@@ -586,7 +586,7 @@ function renderTxList() {
     const open = r && (ui.openReceipt === r.id || itemHit(r));
     const rBtn = r ? `<button class="rbtn" data-toggle="${esc(r.id)}" aria-expanded="${open}">🧾 ${r.items.length} items</button>` : '';
     if (!t) {
-      html += `<li class="rrow"><div><div class="desc">Lidl receipt</div><div class="meta">${rBtn}<span>not paid from Revolut</span></div></div><span class="amt muted">${esc(fmt(-r.total))}</span></li>`;
+      html += `<li class="rrow"><div><div class="desc">Lidl receipt</div><div class="meta">${rBtn}<span>Revolut payment not imported yet</span></div></div><span class="amt muted">${esc(fmt(-r.total))}</span></li>`;
     } else {
       const c = catOf(t), foreign = t.currency !== BASE, huf = hufOf(t);
       html += `<li class="${kindOf(c) === 'ignore' ? 'ignored' : ''}"><div><div class="desc">${esc(t.desc)}</div><div class="meta">${catSelect(c, `data-id="${esc(t.id)}" aria-label="Category"`)}${rBtn}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}</div></div>
@@ -841,7 +841,7 @@ function reviewReceipt(p, of, pic) {
       }
       const pay = date && state.txs.find(x => hufOf(x) === -t && x.date >= shiftDay(date, -1) && x.date <= shiftDay(date, 3) && kwMatch(x.desc, 'lidl'));
       msgs.push(pay ? `<p class="check ok">✓ Matches your Revolut payment "${esc(pay.desc)}" on ${esc(dayLabel(pay.date))}.</p>`
-                    : `<p class="check muted">No Revolut payment for this amount yet. If you paid another way, the receipt is still kept for the product totals.</p>`);
+                    : `<p class="check muted">The Revolut payment for this receipt isn't imported yet. It will be linked automatically when you import a statement that includes this day.</p>`);
       s.querySelector('#rCheck').innerHTML = msgs.join('');
       const sb = s.querySelector('#rSuggest');
       if (sb) sb.onclick = () => {
