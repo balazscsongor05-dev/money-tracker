@@ -132,3 +132,37 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
   box-shadow: 0 6px 24px rgba(0,0,0,.25); max-width: 560px; margin: 0 auto;
 }
 #toast.error { background: var(--bad); color: #fff; }
+
+/* Lidl receipts */
+.searchrow { display: flex; gap: .5rem; }
+.searchrow input { flex: 1; }
+.searchrow button { white-space: nowrap; padding: .6rem .8rem; }
+input.field { font: inherit; font-size: 16px; width: 100%; padding: .55rem .7rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); margin-top: .2rem; }
+label { color: var(--muted); }
+.rbtn { font-size: .8rem; padding: .15rem .55rem; border-radius: 999px; border: 1px solid var(--border); background: none; }
+.rbtn[aria-expanded="true"] { background: var(--hover); }
+.list li.rrow .desc { color: var(--muted); }
+.list li.rdetail { display: block; padding: 0 0 .6rem; }
+.receipt { background: var(--hover); border-radius: 12px; padding: .6rem .8rem; }
+.receipt .rhead { font-size: .8rem; color: var(--muted); }
+.ritems li { padding: .45rem 0; }
+.ritems .desc { font-size: .9rem; }
+.ritems .catsel { background: var(--surface); }
+.linkbtn { border: none; background: none; padding: .4rem 0 0; font-size: .85rem; }
+.products li { padding: .5rem 0; }
+input.price { width: 6.2rem; flex: none; font: inherit; font-size: 16px; text-align: right; padding: .4rem .5rem; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); font-variant-numeric: tabular-nums; }
+.check { font-size: .85rem; margin: 0 0 .5rem; }
+.check.ok { color: var(--good); }
+.check.warn { color: var(--bad); }
+progress { width: 100%; height: 6px; accent-color: var(--series-1); }
+
+/* Sheet (full-screen panel for reading and checking a receipt) */
+body.noscroll { overflow: hidden; }
+#sheet { position: fixed; inset: 0; z-index: 15; background: rgba(0,0,0,.35); overflow-y: auto; -webkit-overflow-scrolling: touch; padding: calc(env(safe-area-inset-top) + .75rem) .75rem 0; }
+.sheet-card { background: var(--page); border-radius: 16px 16px 0 0; padding: 1rem 1rem 0; max-width: 720px; margin: 0 auto; min-height: calc(100% - .75rem); }
+.sticky-actions { position: sticky; bottom: 0; background: var(--page); padding: .75rem 0 calc(.75rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); margin-top: .5rem; }
+.disc { display: inline-flex; align-items: center; gap: .3rem; color: var(--good); }
+.disc input.price { width: 4.6rem; font-size: 16px; padding: .15rem .4rem; color: var(--good); }
+.rpicbox { margin: 0 0 .5rem; }
+.rpic { display: block; width: 100%; max-width: 420px; margin: .5rem auto 0; border-radius: 8px; border: 1px solid var(--border); }
+button.suggest { width: 100%; font-size: .9rem; text-align: left; margin-bottom: .5rem; border-color: var(--series-1); color: var(--series-1); }

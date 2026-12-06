@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.1';
+const APP_VERSION = '1.2';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 
@@ -65,10 +65,12 @@ const idb = (() => {
 })();
 
 function freshState() {
-  return { version: 3, txs: [], rules: DEFAULT_RULES.map(r => ({ ...r })), categories: DEFAULT_CATEGORIES.map(c => ({ ...c })), fx: {} };
+  return { version: 3, txs: [], rules: DEFAULT_RULES.map(r => ({ ...r })), categories: DEFAULT_CATEGORIES.map(c => ({ ...c })), fx: {}, receipts: [], productRules: {} };
 }
 function migrate(s) {
   if (!s || !Array.isArray(s.txs)) return freshState();
+  if (!Array.isArray(s.receipts)) s.receipts = [];
+  if (!s.productRules || typeof s.productRules !== 'object') s.productRules = {};
   if (!Array.isArray(s.rules)) s.rules = DEFAULT_RULES.map(r => ({ ...r }));
   if (!Array.isArray(s.categories)) s.categories = DEFAULT_CATEGORIES.map(c => ({ ...c }));
   if (!s.fx || typeof s.fx !== 'object') s.fx = {};
@@ -93,7 +95,7 @@ const flushSave = () => { if (saveTimer) { clearTimeout(saveTimer); writeNow(); 
 addEventListener('pagehide', flushSave);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSave(); });
 
-const ui = { month: null, catFilter: null, search: '', lastTab: null };
+const ui = { month: null, catFilter: null, search: '', lastTab: null, prodGroup: null, openReceipt: null };
 
 /* ---------- Helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -284,6 +286,7 @@ async function importFiles(files) {
 function afterImport(batch, stats) {
   state.txs.push(...batch);
   state.txs.sort((a, b) => a.date.localeCompare(b.date));
+  linkReceipts();
   ui.month = months()[0] || null;
   save();
   ensureRates();
@@ -304,7 +307,7 @@ function currencies() {
   return Object.keys(c).sort((a, b) => c[b] - c[a]);
 }
 function months() {
-  return [...new Set(state.txs.map(t => t.date.slice(0, 7)))].sort().reverse();
+  return [...new Set([...state.txs, ...state.receipts].map(t => t.date.slice(0, 7)))].sort().reverse();
 }
 // Totals in HUF. Net = income − spending; money moved into investments is part of what you kept (shown as `inv`).
 function monthStats(m) {
@@ -445,7 +448,7 @@ function deltaHtml(cur, prev, upIsGood, prevLabel, asPoints) {
 }
 
 function renderOverview(view) {
-  if (!state.txs.length) { view.innerHTML = emptyState(); wireActions(view); return; }
+  if (!state.txs.length && !state.receipts.length) { view.innerHTML = emptyState(); wireActions(view); return; }
   const s = monthStats(ui.month), pm = addMonths(ui.month, -1), p = monthStats(pm), prevLabel = monthLabel(pm, 'short');
   const rate = s.inc > 0 ? s.net / s.inc : null, prate = p.has && p.inc > 0 ? p.net / p.inc : null;
   const cats = Object.entries(s.byCat).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
@@ -473,6 +476,7 @@ function renderOverview(view) {
       <div class="tile"><div class="label">Savings rate</div><div class="value">${rate != null ? pct(rate) : '–'}</div>${rate != null ? deltaHtml(rate, prate, true, prevLabel, true) : '<div class="delta">No income</div>'}</div>
     </div>
     <section class="card"><h2>Spending by category</h2><div class="chart" id="catChart"></div><p class="hint">Tap a category to see its transactions.</p></section>
+    <section class="card" id="groceries"></section>
     <section class="card">
       <h2>Income vs spending</h2>
       <div class="legend"><span style="--c:var(--series-1)">Income</span><span style="--c:var(--series-2)">Spending</span></div>
@@ -482,7 +486,61 @@ function renderOverview(view) {
     </section>
     <section class="card"><h2>Biggest expenses</h2>${top.length ? '<ul class="list">' + top.map(t => `<li><div><div class="desc">${esc(t.desc)}</div><div class="meta">${esc(dayLabel(t.date))} · ${esc(catOf(t))}${t.currency !== BASE ? ` · ${esc(fmt(-t.amount, t.currency))}` : ''}</div></div><span class="amt">${esc(fmt(-hufOf(t)))}</span></li>`).join('') + '</ul>' : '<p class="muted">None.</p>'}</section>`;
   categoryChart($('#catChart'), s);
+  renderGroceries($('#groceries'));
   trendChart($('#trendChart'), $('#trendDetail'), $('#trendTable'));
+}
+
+/* ---------- Groceries by product (from Lidl receipts) ---------- */
+const itemCost = it => it.price + (it.discount || 0);
+function groceryStats(m) {
+  const rs = state.receipts.filter(r => r.date.startsWith(m));
+  const groups = {}, products = {};
+  for (const r of rs) for (const it of r.items) {
+    const v = itemCost(it), g = groupOf(it.product);
+    groups[g] = (groups[g] || 0) + v;
+    const p = products[it.product] || (products[it.product] = { product: it.product, group: g, amount: 0, qty: 0, kg: 0, n: 0 });
+    p.amount += v; p.n++;
+    if (it.unit === 'kg') p.kg += it.qty; else p.qty += it.qty;
+  }
+  return { receipts: rs, total: rs.reduce((a, r) => a + r.total, 0), groups, products: Object.values(products).sort((a, b) => b.amount - a.amount) };
+}
+const qtyLabel = p => [p.qty ? `${p.qty} pc` : '', p.kg ? `${(Math.round(p.kg * 1000) / 1000).toLocaleString()} kg` : ''].filter(Boolean).join(' + ');
+
+function renderGroceries(el) {
+  const g = groceryStats(ui.month);
+  if (!g.receipts.length) {
+    el.innerHTML = `<h2>Groceries by product</h2><p class="muted small">Add your Lidl receipts to see what you spend on milk, chicken, fruit and so on.</p>
+      <button style="width:100%" data-action="receipt">🧾 Add Lidl receipt</button>`;
+    wireActions(el); return;
+  }
+  const data = GROUPS.map(x => [x, g.groups[x] || 0]).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  const sel = ui.prodGroup && g.groups[ui.prodGroup] ? ui.prodGroup : null;
+  const list = g.products.filter(p => !sel || p.group === sel);
+  el.innerHTML = `<h2>Groceries by product</h2>
+    <p class="muted small">${g.receipts.length} Lidl receipt${g.receipts.length === 1 ? '' : 's'}, ${esc(fmt(g.total))}. Tap a group to see its products.</p>
+    <div class="chart" id="groupChart"></div>
+    ${sel ? `<span class="chip">${esc(sel)}<button id="clearGroup" aria-label="Show all groups">✕</button></span>` : ''}
+    <ul class="list products">${(sel ? list : list.slice(0, 10)).map(p => `<li><div><div class="desc">${esc(p.product)}</div><div class="meta">${esc(qtyLabel(p))}${sel ? '' : ` · ${esc(p.group)}`}</div></div><span class="amt">${esc(fmt(p.amount))}</span></li>`).join('')}</ul>
+    ${!sel && list.length > 10 ? `<p class="hint">Top 10 of ${list.length} products.</p>` : ''}
+    <button style="width:100%;margin-top:.75rem" data-action="receipt">🧾 Add Lidl receipt</button>`;
+  barChart($('#groupChart'), data, x => x === sel, x => { ui.prodGroup = x === sel ? null : x; renderGroceries(el); }, 'Groceries by product group');
+  if ($('#clearGroup')) $('#clearGroup').onclick = () => { ui.prodGroup = null; renderGroceries(el); };
+  wireActions(el);
+}
+// Horizontal bars: data = [[label, value], …] sorted by value.
+function barChart(el, data, isSel, onTap, aria) {
+  const W = el.clientWidth || 340, labelW = Math.min(130, W * 0.36), valW = 84, rowH = 34, barH = 16;
+  const plotW = Math.max(30, W - labelW - valW), max = data[0][1], H = data.length * rowH;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="${esc(aria)}">`;
+  data.forEach(([c, v], i) => {
+    const y = i * rowH, w = Math.max(2, (v / max) * plotW), on = isSel(c);
+    svg += `<text x="${labelW - 8}" y="${y + rowH / 2 + 4}" text-anchor="end" ${on ? 'font-weight="700"' : ''}>${esc(c.length > 18 ? c.slice(0, 17) + '…' : c)}</text>`;
+    svg += `<path d="${hbar(labelW, y + (rowH - barH) / 2, w, barH)}" fill="var(--series-1)"/>`;
+    svg += `<text x="${labelW + w + 6}" y="${y + rowH / 2 + 4}" class="tick">${esc(fmt(v))}</text>`;
+    svg += `<rect class="hit${on ? ' sel' : ''}" data-i="${i}" x="0" y="${y}" width="${W}" height="${rowH}" rx="8"><title>${esc(c)}: ${esc(fmt(v))}</title></rect>`;
+  });
+  el.innerHTML = svg + '</svg>';
+  el.querySelectorAll('[data-i]').forEach(r => r.addEventListener('click', () => onTap(data[+r.dataset.i][0])));
 }
 
 function catSelect(value, attrs = '', cls = 'catsel') {
@@ -491,33 +549,70 @@ function catSelect(value, attrs = '', cls = 'catsel') {
 }
 
 function renderTransactions(view) {
-  if (!state.txs.length) { view.innerHTML = emptyState(); wireActions(view); return; }
+  if (!state.txs.length && !state.receipts.length) { view.innerHTML = emptyState(); wireActions(view); return; }
   view.innerHTML = `
     ${ui.catFilter ? `<span class="chip">${esc(ui.catFilter)}<button id="clearCat" aria-label="Show all categories">✕</button></span>` : ''}
-    <input type="search" id="search" placeholder="Search this month" value="${esc(ui.search)}">
+    <div class="searchrow"><input type="search" id="search" placeholder="Search this month" value="${esc(ui.search)}"><button data-action="receipt" aria-label="Add Lidl receipt">🧾 Add</button></div>
     <div class="card" style="margin-top:.75rem;padding-top:.2rem" id="txList"></div>`;
   if ($('#clearCat')) $('#clearCat').onclick = () => { ui.catFilter = null; render(); };
   $('#search').oninput = e => { ui.search = e.target.value; renderTxList(); };
+  wireActions(view);
   renderTxList();
 }
+// Items of a receipt, with a product picker per item (changing one is remembered for that item name).
+function receiptItemsHtml(r) {
+  return `<div class="receipt" data-rid="${esc(r.id)}">
+    <div class="rhead">🧾 ${esc(r.store || 'Lidl')} · ${r.items.length} items</div>
+    <ul class="list ritems">${r.items.map((it, i) => `<li><div><div class="desc">${esc(it.name)}</div><div class="meta">${productSelect(it.product, `data-item="${i}" aria-label="Product"`)}${it.qty !== 1 || it.unit === 'kg' ? `<span>${esc(String(it.qty).replace('.', ','))} ${esc(it.unit)}</span>` : ''}${it.discount ? `<span class="pos">${esc(fmt(it.discount))} discount</span>` : ''}</div></div><span class="amt">${esc(fmt(itemCost(it)))}</span></li>`).join('')}</ul>
+    <button class="linkbtn danger" data-delreceipt="${esc(r.id)}">Delete this receipt</button>
+  </div>`;
+}
 function renderTxList() {
-  const q = ui.search.toLowerCase();
+  const q = ui.search.toLowerCase(), nq = norm(ui.search);
+  const recOf = {}; state.receipts.forEach(r => { if (r.txId) recOf[r.txId] = r; });
+  const itemHit = r => r && nq && r.items.some(it => norm(it.name).includes(nq) || norm(it.product).includes(nq));
   const rows = monthStats(ui.month).txs
-    .filter(t => (!ui.catFilter || catOf(t) === ui.catFilter) && (!q || t.desc.toLowerCase().includes(q)))
-    .sort((a, b) => b.date.localeCompare(a.date));
+    .filter(t => (!ui.catFilter || catOf(t) === ui.catFilter) && (!q || t.desc.toLowerCase().includes(q) || itemHit(recOf[t.id])))
+    .map(t => ({ t, r: recOf[t.id], date: t.date }));
+  // Receipts paid some other way (cash, another card) have no Revolut payment: list them on their own.
+  const txIds = new Set(state.txs.map(t => t.id));
+  state.receipts.filter(r => r.date.startsWith(ui.month) && !(r.txId && txIds.has(r.txId)))
+    .filter(r => (!ui.catFilter || ui.catFilter === 'Groceries') && (!q || 'lidl'.includes(q) || itemHit(r)))
+    .forEach(r => rows.push({ r, date: r.date }));
+  rows.sort((a, b) => b.date.localeCompare(a.date));
   let html = '', lastDate = '';
-  for (const t of rows) {
-    if (t.date !== lastDate) { if (lastDate) html += '</ul>'; html += `<div class="daterow">${esc(dayLabel(t.date, true))}</div><ul class="list">`; lastDate = t.date; }
-    const c = catOf(t);
-    const foreign = t.currency !== BASE, huf = hufOf(t);
-    html += `<li class="${kindOf(c) === 'ignore' ? 'ignored' : ''}"><div><div class="desc">${esc(t.desc)}</div><div class="meta">${catSelect(c, `data-id="${esc(t.id)}" aria-label="Category"`)}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}</div></div>
-      <span class="amt ${t.amount > 0 ? 'pos' : ''}">${t.amount > 0 ? '+' : ''}${esc(fmt(t.amount, t.currency))}</span></li>`;
+  for (const { t, r, date } of rows) {
+    if (date !== lastDate) { if (lastDate) html += '</ul>'; html += `<div class="daterow">${esc(dayLabel(date, true))}</div><ul class="list">`; lastDate = date; }
+    const open = r && (ui.openReceipt === r.id || itemHit(r));
+    const rBtn = r ? `<button class="rbtn" data-toggle="${esc(r.id)}" aria-expanded="${open}">🧾 ${r.items.length} items</button>` : '';
+    if (!t) {
+      html += `<li class="rrow"><div><div class="desc">Lidl receipt</div><div class="meta">${rBtn}<span>not paid from Revolut</span></div></div><span class="amt muted">${esc(fmt(-r.total))}</span></li>`;
+    } else {
+      const c = catOf(t), foreign = t.currency !== BASE, huf = hufOf(t);
+      html += `<li class="${kindOf(c) === 'ignore' ? 'ignored' : ''}"><div><div class="desc">${esc(t.desc)}</div><div class="meta">${catSelect(c, `data-id="${esc(t.id)}" aria-label="Category"`)}${rBtn}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}</div></div>
+        <span class="amt ${t.amount > 0 ? 'pos' : ''}">${t.amount > 0 ? '+' : ''}${esc(fmt(t.amount, t.currency))}</span></li>`;
+    }
+    if (open) html += `<li class="rdetail">${receiptItemsHtml(r)}</li>`;
   }
   if (lastDate) html += '</ul>';
-  const total = rows.reduce((a, t) => a + (kindOf(catOf(t)) === 'ignore' ? 0 : (hufOf(t) || 0)), 0);
+  const txRows = rows.filter(x => x.t);
+  const total = txRows.reduce((a, { t }) => a + (kindOf(catOf(t)) === 'ignore' ? 0 : (hufOf(t) || 0)), 0);
   $('#txList').innerHTML = rows.length
-    ? html + `<p class="hint">${rows.length} transaction${rows.length === 1 ? '' : 's'} · total ${esc(fmt(total))}</p>`
+    ? html + `<p class="hint">${txRows.length} transaction${txRows.length === 1 ? '' : 's'} · total ${esc(fmt(total))}</p>`
     : '<p class="muted" style="margin-top:.8rem">No matching transactions.</p>';
+  $('#txList').querySelectorAll('[data-toggle]').forEach(b => b.onclick = () => {
+    ui.openReceipt = ui.openReceipt === b.dataset.toggle ? null : b.dataset.toggle; renderTxList();
+  });
+  $('#txList').querySelectorAll('[data-delreceipt]').forEach(b => b.onclick = () => {
+    if (!confirm('Delete this receipt? The Revolut payment stays.')) return;
+    state.receipts = state.receipts.filter(r => r.id !== b.dataset.delreceipt); save(); renderTxList(); toast('Receipt deleted.');
+  });
+  $('#txList').querySelectorAll('.receipt select[data-item]').forEach(sel => sel.addEventListener('change', () => {
+    const r = state.receipts.find(x => x.id === sel.closest('.receipt').dataset.rid), it = r && r.items[+sel.dataset.item];
+    if (!it) return;
+    setProduct(it.name, sel.value); save(); renderTxList();
+    toast(`"${esc(it.name)}" is now ${esc(sel.value)}, here and on every receipt.`);
+  }));
   $('#txList').querySelectorAll('select[data-id]').forEach(sel => sel.addEventListener('change', () => {
     const t = state.txs.find(x => x.id === sel.dataset.id); if (!t) return;
     const same = state.txs.filter(x => x.desc.toLowerCase() === t.desc.toLowerCase());
@@ -557,14 +652,24 @@ function renderSettings(view) {
       </ol>
       <button class="primary" style="width:100%" data-action="import">Import statement</button>
     </section>
+    <section class="card">
+      <h2>Lidl receipts</h2>
+      <ol class="steps">
+        <li>In Lidl Plus, open a receipt and tap the <b>share</b> button, then <b>Save Image</b>.</li>
+        <li>Here, tap the button below (or <b>🧾 Add</b> in Transactions) and pick the picture. You can pick several at once.</li>
+        <li>Check what was read and tap <b>Save</b>. The app matches it to your Revolut payment and shows your spending per product in Overview.</li>
+      </ol>
+      <p class="muted small">${state.receipts.length} receipt${state.receipts.length === 1 ? '' : 's'} saved. Pictures are read on this phone and are not kept.</p>
+      <button class="primary" style="width:100%" data-action="receipt">Add Lidl receipt</button>
+    </section>
     ${curs.some(c => c !== BASE) ? `<section class="card"><h2>Other currencies</h2><p class="muted small">You have transactions in ${esc(curs.filter(c => c !== BASE).join(', '))}. They're converted to forints with the European Central Bank's rate for that day, fetched from frankfurter.dev (only currency codes and dates are sent). Currency exchanges inside Revolut are not counted.</p></section>` : ''}
     <section class="card">
       <h2>Your data</h2>
-      <p class="muted small">${state.txs.length} transactions, stored only on this phone. Back up now and then (for example to iCloud Drive) so you don't lose them if you lose or replace your phone.</p>
+      <p class="muted small">${state.txs.length} transactions${state.receipts.length ? ` and ${state.receipts.length} receipts` : ''}, stored only on this phone. Back up now and then (for example to iCloud Drive) so you don't lose them if you lose or replace your phone.</p>
       <div class="stack">
         <div class="row2"><button id="backupBtn">Back up</button><button id="restoreBtn">Restore</button></div>
         <button data-action="demo">Load demo data</button>
-        <button class="danger" id="clearBtn">Delete all transactions</button>
+        <button class="danger" id="clearBtn">Delete all transactions${state.receipts.length ? ' and receipts' : ''}</button>
       </div>
     </section>
     <section class="card rules">
@@ -584,9 +689,9 @@ function renderSettings(view) {
   $('#backupBtn').onclick = backup;
   $('#restoreBtn').onclick = () => $('#restoreFile').click();
   $('#clearBtn').onclick = () => {
-    if (!state.txs.length) return toast('There are no transactions to delete.');
-    if (!confirm(`Delete all ${state.txs.length} transactions from this phone? Your category rules are kept.`)) return;
-    state.txs = []; ui.month = null; ui.catFilter = null; save(); render(); toast('All transactions deleted.');
+    if (!state.txs.length && !state.receipts.length) return toast('There are no transactions to delete.');
+    if (!confirm(`Delete all ${state.txs.length} transactions${state.receipts.length ? ` and ${state.receipts.length} receipts` : ''} from this phone? Your category rules are kept.`)) return;
+    state.txs = []; state.receipts = []; ui.month = null; ui.catFilter = null; save(); render(); toast('All transactions deleted.');
   };
   $('#ruleForm').onsubmit = e => {
     e.preventDefault();
@@ -603,9 +708,164 @@ function renderSettings(view) {
 
 function wireActions(root) {
   root.querySelectorAll('[data-action=import]').forEach(b => b.onclick = () => $('#file').click());
+  root.querySelectorAll('[data-action=receipt]').forEach(b => b.onclick = () => $('#receiptFile').click());
   root.querySelectorAll('[data-action=demo]').forEach(b => b.onclick = () => {
     if (state.txs.length && !confirm('Add demo transactions to your data? You can delete everything later in Settings.')) return;
     loadDemo();
+  });
+}
+
+/* ---------- Lidl receipts: picture → text (on the phone) → items ---------- */
+function productSelect(value, attrs = '', cls = 'catsel') {
+  const extra = [...new Set(Object.values(state.productRules))];
+  return `<select class="${cls}" ${attrs}>${productList(extra).map(([g, ps]) => `<optgroup label="${esc(g)}">${ps.map(p => `<option ${p === value ? 'selected' : ''}>${esc(p)}</option>`).join('')}</optgroup>`).join('')}</select>`;
+}
+// Remember the product for this item name, and apply it to every saved receipt.
+function setProduct(name, product) {
+  const n = norm(name);
+  if (productOf(name) === product) delete state.productRules[n]; else state.productRules[n] = product;
+  state.receipts.forEach(r => r.items.forEach(it => { if (norm(it.name) === n) it.product = product; }));
+}
+
+// Pair receipts with their Revolut card payment: a "Lidl" payment of exactly the receipt total within a few days.
+function linkReceipts() {
+  const ids = new Set(state.txs.map(t => t.id)), used = new Set();
+  state.receipts.forEach(r => { if (r.txId && ids.has(r.txId)) used.add(r.txId); else delete r.txId; });
+  for (const r of state.receipts) {
+    if (r.txId) continue;
+    const from = shiftDay(r.date, -1), to = shiftDay(r.date, 3);
+    const t = state.txs.find(t => !used.has(t.id) && t.date >= from && t.date <= to && hufOf(t) === -r.total && kwMatch(t.desc, 'lidl'));
+    if (t) { r.txId = t.id; used.add(t.id); }
+  }
+}
+
+let ocrWorker = null, ocrProgress = null;
+const loadScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Could not load ' + src)); document.head.append(s); });
+async function getOcr() {
+  if (!window.Tesseract) await loadScript('ocr/tesseract.min.js');
+  if (!ocrWorker) {
+    const base = new URL('ocr/', location.href).href;
+    ocrWorker = await Tesseract.createWorker('hun', 1 /* LSTM only */, {
+      workerPath: base + 'worker.min.js', corePath: base + 'core/', langPath: base + 'lang',
+      workerBlobURL: false, // a same-origin worker goes through the offline cache
+      logger: m => ocrProgress && ocrProgress(m),
+    });
+    await ocrWorker.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' });
+  }
+  return ocrWorker;
+}
+// Small receipt pictures (the Lidl Plus share is ~330 px wide) are read far better when enlarged to ~1000 px,
+// in grey with full contrast.
+async function prepImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    const w = img.naturalWidth, h = img.naturalHeight;
+    let scale = w < 1000 ? Math.min(4, 1000 / w) : 1;
+    if (w * h * scale * scale > 14e6) scale = Math.sqrt(14e6 / (w * h)); // stay within iPhone canvas limits
+    const c = document.createElement('canvas');
+    c.width = Math.round(w * scale); c.height = Math.round(h * scale);
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    const d = ctx.getImageData(0, 0, c.width, c.height), px = d.data, hist = new Uint32Array(256);
+    for (let i = 0; i < px.length; i += 4) { const g = (px[i] * 299 + px[i + 1] * 587 + px[i + 2] * 114) / 1000 | 0; px[i] = g; hist[g]++; }
+    let lo = 0, hi = 255, acc = 0; const cut = c.width * c.height * 0.01;
+    for (; lo < 255 && (acc += hist[lo]) < cut; lo++);
+    acc = 0; for (; hi > 0 && (acc += hist[hi]) < cut; hi--);
+    const span = Math.max(1, hi - lo);
+    for (let i = 0; i < px.length; i += 4) { const g = Math.max(0, Math.min(255, (px[i] - lo) * 255 / span)); px[i] = px[i + 1] = px[i + 2] = g; }
+    ctx.putImageData(d, 0, 0);
+    return c;
+  } finally { URL.revokeObjectURL(url); }
+}
+
+const sheet = {
+  show(html) { const s = $('#sheet'); s.innerHTML = `<div class="sheet-card">${html}</div>`; s.hidden = false; document.body.classList.add('noscroll'); return s; },
+  hide() { const s = $('#sheet'); s.hidden = true; s.innerHTML = ''; document.body.classList.remove('noscroll'); },
+};
+
+async function addReceipts(files) {
+  let added = 0;
+  for (let k = 0; k < files.length; k++) {
+    const of = files.length > 1 ? ` (${k + 1} of ${files.length})` : '';
+    const progress = sheet.show(`<h2>Reading receipt${of}…</h2><p class="muted small" id="ocrStatus">Getting ready</p><progress id="ocrBar" max="1" value="0"></progress>
+      <p class="hint">The first time, the reader (about 7 MB) is downloaded once. After that it works offline. Your receipt never leaves the phone.</p>`);
+    const status = (m) => {
+      const label = { 'loading tesseract core': 'Loading the reader', 'loading language traineddata': 'Loading Hungarian', 'initializing api': 'Starting', 'recognizing text': 'Reading the text' }[m.status];
+      if (!label || !progress.querySelector('#ocrStatus')) return;
+      progress.querySelector('#ocrStatus').textContent = label + '…';
+      progress.querySelector('#ocrBar').value = m.status === 'recognizing text' ? m.progress : 0;
+    };
+    let parsed;
+    try {
+      const canvas = await prepImage(files[k]);
+      ocrProgress = status;
+      const worker = await getOcr();
+      const { data } = await worker.recognize(canvas);
+      parsed = parseLidl(data.text);
+    } catch (e) {
+      sheet.hide(); toast(`Couldn't read ${esc(files[k].name || 'the picture')}: ${esc(e.message || e)}`, true); continue;
+    }
+    const pic = URL.createObjectURL(files[k]);
+    try { if (await reviewReceipt(parsed, of, pic)) added++; } finally { URL.revokeObjectURL(pic); }
+  }
+  sheet.hide();
+  if (added) { save(); render(); toast(`Added ${added} receipt${added === 1 ? '' : 's'}.`); }
+}
+
+// Shows what was read; the user checks it, fixes anything and saves. Resolves to true if saved.
+function reviewReceipt(p, of, pic) {
+  return new Promise(resolve => {
+    const items = p.items.map(it => ({ ...it, product: productOf(it.name, state.productRules) }));
+    const s = sheet.show(`
+      <h2>Lidl receipt${of}</h2>
+      <div class="row2 small"><label>Date<input type="date" id="rDate" class="field" value="${esc(p.date || todayISO())}"></label>
+        <label>Total (Ft)<input type="number" inputmode="numeric" id="rTotal" class="field" value="${p.total ?? ''}"></label></div>
+      <p class="muted small">${esc(p.store || '')}</p>
+      <div id="rCheck"></div>
+      ${pic ? `<details class="rpicbox"><summary>Compare with the receipt picture</summary><img class="rpic" src="${pic}" alt="Receipt picture"></details>` : ''}
+      <ul class="list ritems">${items.map((it, i) => `<li><div><div class="desc">${esc(it.name)}</div><div class="meta">${productSelect(it.product, `data-i="${i}" aria-label="Product"`)}${it.qty !== 1 || it.unit === 'kg' ? `<span>${esc(String(it.qty).replace('.', ','))} ${esc(it.unit)}</span>` : ''}${it.discounts ? `<label class="disc">discount <input class="price" type="number" inputmode="numeric" data-d="${i}" value="${it.discount}" aria-label="Discount on ${esc(it.name)}"></label>` : ''}</div></div>
+        <input class="price" type="number" inputmode="numeric" data-i="${i}" value="${it.price}" aria-label="Price of ${esc(it.name)}"></li>`).join('')}</ul>
+      ${items.length ? '' : '<p class="muted">No items could be read from this picture.</p>'}
+      <div class="row2 sticky-actions"><button id="rCancel">Skip</button><button class="primary" id="rSave" ${items.length ? '' : 'disabled'}>Save receipt</button></div>`);
+    const total = () => Math.round(Number($('#rTotal').value) || 0);
+    const check = () => {
+      const sum = items.reduce((a, it) => a + itemCost(it), 0), t = total(), date = $('#rDate').value;
+      const msgs = [];
+      if (sum === t && t > 0) msgs.push(`<p class="check ok">✓ ${items.length} items add up to the total.${p.fixed ? ' One discount was misread and has been corrected.' : ''}</p>`);
+      else {
+        msgs.push(`<p class="check warn">⚠ The items add up to ${esc(fmt(sum))}, the total is ${esc(fmt(t))}. Compare with the receipt picture and fix the wrong price, or save anyway.</p>`);
+        const sg = p.suggest, it = sg && items[sg.index], fix = it && it.discount + (t - sum);
+        if (it && fix < 0 && -fix <= it.price) msgs.push(`<button class="suggest" id="rSuggest">Maybe the discount on ${esc(it.name)} is ${esc(fmt(fix))}? Tap to use that.</button>`);
+      }
+      const pay = date && state.txs.find(x => hufOf(x) === -t && x.date >= shiftDay(date, -1) && x.date <= shiftDay(date, 3) && kwMatch(x.desc, 'lidl'));
+      msgs.push(pay ? `<p class="check ok">✓ Matches your Revolut payment "${esc(pay.desc)}" on ${esc(dayLabel(pay.date))}.</p>`
+                    : `<p class="check muted">No Revolut payment for this amount yet. If you paid another way, the receipt is still kept for the product totals.</p>`);
+      s.querySelector('#rCheck').innerHTML = msgs.join('');
+      const sb = s.querySelector('#rSuggest');
+      if (sb) sb.onclick = () => {
+        const it = items[p.suggest.index]; it.discount += total() - items.reduce((a, x) => a + itemCost(x), 0);
+        s.querySelector(`input[data-d="${p.suggest.index}"]`).value = it.discount; check();
+      };
+    };
+    check();
+    s.querySelectorAll('input.price[data-i]').forEach(inp => inp.oninput = () => { items[+inp.dataset.i].price = Math.round(Number(inp.value) || 0); check(); });
+    s.querySelectorAll('input.price[data-d]').forEach(inp => inp.oninput = () => { items[+inp.dataset.d].discount = -Math.abs(Math.round(Number(inp.value) || 0)); check(); });
+    s.querySelectorAll('select[data-i]').forEach(sel => sel.onchange = () => { items[+sel.dataset.i].product = sel.value; items[+sel.dataset.i].changed = true; });
+    $('#rTotal').oninput = check; $('#rDate').oninput = check;
+    $('#rCancel').onclick = () => resolve(false);
+    $('#rSave').onclick = () => {
+      const date = $('#rDate').value, t = total();
+      if (!date || !(t > 0)) { toast('Please fill in the date and the total.', true); return; }
+      const id = `lidl|${date}|${t}|${items.length}`;
+      if (state.receipts.some(r => r.id === id)) { toast('This receipt was already added.'); resolve(false); return; }
+      items.filter(it => it.changed).forEach(it => setProduct(it.name, it.product));
+      state.receipts.push({ id, date, total: t, store: p.store || '', items: items.map(({ name, price, discount, qty, unit, product }) => ({ name, price, discount: discount || 0, qty, unit, product })) });
+      state.receipts.sort((a, b) => a.date.localeCompare(b.date));
+      linkReceipts();
+      resolve(true);
+    };
   });
 }
 
@@ -627,9 +887,10 @@ $('#restoreFile').onchange = async e => {
     const s = JSON.parse(await f.text());
     if (!Array.isArray(s.txs)) throw new Error();
     if (!confirm(`Replace everything in the app with this backup (${s.txs.length} transactions)?`)) return;
-    state = migrate(s); fxDates = {}; ui.month = null; save(); render(); ensureRates(); toast(`Restored ${s.txs.length} transactions.`);
+    state = migrate(s); fxDates = {}; linkReceipts(); ui.month = null; save(); render(); ensureRates(); toast(`Restored ${s.txs.length} transactions.`);
   } catch (err) { toast('That file is not a Money Tracker backup.', true); }
 };
+$('#receiptFile').onchange = e => { const files = [...e.target.files]; e.target.value = ''; if (files.length) addReceipts(files); };
 $('#file').onchange = e => { const files = [...e.target.files]; e.target.value = ''; if (files.length) importFiles(files); };
 
 /* ---------- Demo data (made up, in Revolut's CSV format) ---------- */
