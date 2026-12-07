@@ -90,7 +90,7 @@ function migrate(s) {
 let state = freshState();
 let saveTimer = null;
 const writeNow = () => { saveTimer = null; idb.set('state', state).catch(e => toast('Could not save: ' + esc(e.message), true)); };
-function save() { clearTimeout(saveTimer); saveTimer = setTimeout(writeNow, 100); }
+function save() { cashMemo = null; clearTimeout(saveTimer); saveTimer = setTimeout(writeNow, 100); }
 // Don't lose the last change if the app is closed right after it.
 const flushSave = () => { if (saveTimer) { clearTimeout(saveTimer); writeNow(); } };
 addEventListener('pagehide', flushSave);
@@ -310,10 +310,47 @@ function currencies() {
 function months() {
   return [...new Set([...state.txs, ...state.receipts].map(t => t.date.slice(0, 7)))].sort().reverse();
 }
+// Cash as a wallet: each cash expense entered by hand is paid from the most recent ATM withdrawal made on or
+// before that day (even in an earlier month) that still has money left. Covered amounts stop counting as "Cash",
+// so every forint is counted once, in the month it was spent. Cash beyond all withdrawals counts in full.
+let cashMemo = null; // recomputed after every change (save() clears it)
+function cashAllocation() {
+  if (cashMemo) return cashMemo;
+  const wds = [], entries = [];
+  for (const t of state.txs) {
+    const c = catOf(t);
+    if (kindOf(c) !== 'expense') continue;
+    const v = hufOf(t);
+    if (v == null || v >= 0) continue;
+    if (t.manual) { if (t.pay === 'cash') entries.push({ t, amt: -v }); }
+    else if (c === CASH) wds.push({ t, left: -v });
+  }
+  wds.sort((a, b) => a.t.date.localeCompare(b.t.date));
+  entries.sort((a, b) => a.t.date.localeCompare(b.t.date));
+  const covered = {}, spentLater = {}, fromEarlier = {};
+  for (const e of entries) {
+    let need = e.amt;
+    for (let i = wds.length - 1; i >= 0 && need > 0; i--) {
+      const w = wds[i];
+      if (w.left <= 0 || w.t.date > e.t.date) continue;
+      const take = Math.min(need, w.left);
+      w.left -= take; need -= take;
+      covered[w.t.id] = (covered[w.t.id] || 0) + take;
+      if (w.t.date.slice(0, 7) !== e.t.date.slice(0, 7)) {
+        spentLater[w.t.id] = (spentLater[w.t.id] || 0) + take;
+        fromEarlier[e.t.id] = (fromEarlier[e.t.id] || 0) + take;
+      }
+    }
+  }
+  return (cashMemo = { covered, spentLater, fromEarlier });
+}
+
 // Totals in HUF. Net = income − spending; money moved into investments is part of what you kept (shown as `inv`).
 function monthStats(m) {
   const txs = state.txs.filter(t => t.date.startsWith(m));
-  let inc = 0, sp = 0, inv = 0, unconv = 0, withdrawn = 0, itemised = 0; const byCat = {}, counts = {};
+  const alloc = cashAllocation();
+  let inc = 0, sp = 0, inv = 0, unconv = 0, withdrawn = 0, itemised = 0, covered = 0, fromEarlier = 0, spentLater = 0;
+  const byCat = {}, counts = {};
   for (const t of txs) {
     const c = catOf(t), k = kindOf(c);
     if (k === 'ignore' || !k) continue;
@@ -323,15 +360,15 @@ function monthStats(m) {
     else if (k === 'invest') inv -= v;
     else {
       sp -= v; byCat[c] = (byCat[c] || 0) - v; counts[c] = (counts[c] || 0) + 1;
-      if (t.manual && t.pay === 'cash') itemised -= v;
-      else if (c === CASH && !t.manual) withdrawn -= v;
+      if (t.manual && t.pay === 'cash') { itemised -= v; fromEarlier += alloc.fromEarlier[t.id] || 0; }
+      else if (c === CASH && !t.manual) { withdrawn -= v; covered += alloc.covered[t.id] || 0; spentLater += alloc.spentLater[t.id] || 0; }
     }
   }
-  // Cash expenses entered by hand say what withdrawn cash went on, so they replace that much of "Cash"
-  // instead of being counted twice. Cash spent beyond this month's withdrawals counts in full.
-  const covered = Math.max(0, Math.min(withdrawn, itemised));
+  // The part of this month's withdrawals that cash expenses (this month or later) account for is no longer
+  // "Cash": those expenses count in their own categories, in the month they were spent.
   if (covered) { sp -= covered; byCat[CASH] -= covered; if (byCat[CASH] <= 0.5) delete byCat[CASH]; }
-  const cash = { withdrawn: round2(withdrawn), itemised: round2(itemised), rest: round2(withdrawn - covered) };
+  const cash = { withdrawn: round2(withdrawn), itemised: round2(itemised), rest: round2(withdrawn - covered),
+    fromEarlier: round2(fromEarlier), spentLater: round2(spentLater) };
   return { txs, inc: round2(inc), sp: round2(sp), inv: round2(inv), net: round2(inc - sp), byCat, counts, unconv, cash, has: txs.length > 0 };
 }
 
@@ -745,7 +782,7 @@ function cashCardHtml(c) {
   return `<section class="card"><h2>Cash</h2>
     <div class="detail cashstats"><div><span class="muted">Withdrawn</span><b>${esc(fmt(c.withdrawn))}</b></div><div><span class="muted">Itemised</span><b>${esc(fmt(c.itemised))}</b></div><div><span class="muted">Not itemised</span><b>${esc(fmt(c.rest))}</b></div></div>
     ${c.withdrawn > 0 ? `<div class="meter" role="img" aria-label="${pct(share)} of withdrawn cash itemised"><span style="width:${(share * 100).toFixed(1)}%"></span></div>` : ''}
-    <p class="hint">${c.withdrawn > 0 ? 'Cash you itemise moves from "Cash" into its real category, so nothing is counted twice.' : 'Cash spending you entered this month, beyond ATM withdrawals.'}</p>
+    <p class="hint">${c.withdrawn > 0 ? 'Cash you itemise moves from "Cash" into its real category, so nothing is counted twice.' : 'No ATM withdrawals this month.'}${c.fromEarlier > 0 ? ` ${esc(fmt(c.fromEarlier))} of the cash you itemised came from earlier withdrawals.` : ''}${c.spentLater > 0 ? ` ${esc(fmt(c.spentLater))} of this month's withdrawals was spent in a later month.` : ''}</p>
     <button style="width:100%;margin-top:.75rem" data-action="expense">💵 Add cash expense</button></section>`;
 }
 
