@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.4';
+const APP_VERSION = '1.5';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -354,13 +354,13 @@ function monthStats(m) {
   const txs = state.txs.filter(t => t.date.startsWith(m));
   const alloc = cashAllocation();
   let inc = 0, sp = 0, inv = 0, unconv = 0, withdrawn = 0, itemised = 0, covered = 0, fromEarlier = 0, spentLater = 0;
-  const byCat = {}, counts = {};
+  const byCat = {}, counts = {}, incByCat = {};
   for (const t of txs) {
     const c = catOf(t), k = kindOf(c);
     if (k === 'ignore' || !k) continue;
     const v = hufOf(t);
     if (v == null) { unconv++; continue; }
-    if (k === 'income') inc += v;
+    if (k === 'income') { inc += v; incByCat[c] = (incByCat[c] || 0) + v; }
     else if (k === 'invest') inv -= v;
     else {
       sp -= v; byCat[c] = (byCat[c] || 0) - v; counts[c] = (counts[c] || 0) + 1;
@@ -373,10 +373,10 @@ function monthStats(m) {
   if (covered) { sp -= covered; byCat[CASH] -= covered; if (byCat[CASH] <= 0.5) delete byCat[CASH]; }
   const fg = forgivenIn(m);
   if (fg.sp) { sp += fg.sp; byCat.Other = (byCat.Other || 0) + fg.sp; }
-  inc += fg.inc;
+  if (fg.inc) { inc += fg.inc; incByCat['Other income'] = (incByCat['Other income'] || 0) + fg.inc; }
   const cash = { withdrawn: round2(withdrawn), itemised: round2(itemised), rest: round2(withdrawn - covered),
     fromEarlier: round2(fromEarlier), spentLater: round2(spentLater) };
-  return { txs, inc: round2(inc), sp: round2(sp), inv: round2(inv), net: round2(inc - sp), byCat, counts, unconv, cash, has: txs.length > 0 };
+  return { txs, inc: round2(inc), sp: round2(sp), inv: round2(inv), net: round2(inc - sp), byCat, incByCat, counts, unconv, cash, has: txs.length > 0 };
 }
 
 /* ---------- Chart geometry ---------- */
@@ -472,6 +472,16 @@ function render() {
 function renderMonthNav(tab, ms) {
   const nav = $('#monthNav');
   if (!ms.length || !(tab === 'overview' || tab === 'transactions')) { nav.innerHTML = ''; return; }
+  if (tab === 'overview' && ui.ov === 'pl') { // the statement shows a whole year
+    const ys = plYears(), y = ui.plYear || ui.month.slice(0, 4), j = ys.indexOf(y);
+    nav.innerHTML = `<button id="prevM" aria-label="Previous year" ${j >= ys.length - 1 ? 'disabled' : ''}>‹</button>
+      <select id="monthSel" aria-label="Year">${ys.map(x => `<option ${x === y ? 'selected' : ''}>${x}</option>`).join('')}</select>
+      <button id="nextM" aria-label="Next year" ${j <= 0 ? 'disabled' : ''}>›</button>`;
+    $('#monthSel').onchange = e => { ui.plYear = e.target.value; render(); };
+    $('#prevM').onclick = () => { ui.plYear = ys[j + 1]; render(); };
+    $('#nextM').onclick = () => { ui.plYear = ys[j - 1]; render(); };
+    return;
+  }
   const i = ms.indexOf(ui.month);
   nav.innerHTML = `<button id="prevM" aria-label="Previous month" ${i >= ms.length - 1 ? 'disabled' : ''}>‹</button>
     <select id="monthSel" aria-label="Month">${ms.map(m => `<option value="${m}" ${m === ui.month ? 'selected' : ''}>${esc(monthLabel(m))}</option>`).join('')}</select>
@@ -505,6 +515,7 @@ function deltaHtml(cur, prev, upIsGood, prevLabel, asPoints) {
 
 function renderOverview(view) {
   if (!state.txs.length && !state.receipts.length) { view.innerHTML = emptyState(); wireActions(view); return; }
+  if (ui.ov === 'pl') { renderPL(view); return; }
   const s = monthStats(ui.month), pm = addMonths(ui.month, -1), p = monthStats(pm), prevLabel = monthLabel(pm, 'short');
   const rate = s.inc > 0 ? s.net / s.inc : null, prate = p.has && p.inc > 0 ? p.net / p.inc : null;
   const cats = Object.entries(s.byCat).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
@@ -524,6 +535,7 @@ function renderOverview(view) {
   const top = s.txs.filter(t => kindOf(catOf(t)) === 'expense' && hufOf(t) < 0).sort((a, b) => hufOf(a) - hufOf(b)).slice(0, 5);
 
   view.innerHTML = `
+    ${ovSwitch()}
     <p class="summary">${sum}</p>
     <div class="tiles">
       <div class="tile"><div class="label">Income</div><div class="value">${esc(fmt(s.inc))}</div>${deltaHtml(s.inc, p.has ? p.inc : null, true, prevLabel)}</div>
@@ -544,6 +556,7 @@ function renderOverview(view) {
     </section>
     <section class="card"><h2>Biggest expenses</h2>${top.length ? '<ul class="list">' + top.map(t => `<li><div><div class="desc">${esc(t.desc)}</div><div class="meta">${esc(dayLabel(t.date))} · ${esc(catOf(t))}${t.currency !== BASE ? ` · ${esc(fmt(-t.amount, t.currency))}` : ''}</div></div><span class="amt">${esc(fmt(-hufOf(t)))}</span></li>`).join('') + '</ul>' : '<p class="muted">None.</p>'}</section>`;
   categoryChart($('#catChart'), s);
+  wireOvSwitch(view);
   wireLoanRows(view);
   renderGroceries($('#groceries'));
   trendChart($('#trendChart'), $('#trendDetail'), $('#trendTable'));

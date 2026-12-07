@@ -198,3 +198,24 @@ button.suggest { width: 100%; font-size: .9rem; text-align: left; margin-bottom:
 .history .amt.pos { color: var(--good); }
 /* While a form is open, messages appear at the top so they never cover its buttons */
 body.noscroll #toast { bottom: auto; top: calc(env(safe-area-inset-top) + .75rem); }
+
+/* Profit and loss statement */
+.ovseg { margin-bottom: 1rem; }
+.plcard { padding: 0; overflow: hidden; }
+.plwrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+table.pl { margin: 0; font-size: .82rem; border-collapse: separate; border-spacing: 0; }
+.pl th, .pl td { padding: .45rem .55rem; white-space: nowrap; border-bottom: 1px solid var(--border); }
+.pl thead th { color: var(--muted); font-weight: 500; background: var(--surface); }
+.pl tbody th { font-weight: 400; text-align: left; position: sticky; left: 0; background: var(--surface); max-width: 9.5rem; overflow: hidden; text-overflow: ellipsis; z-index: 1; box-shadow: 1px 0 0 var(--border); }
+.pl thead th:first-child { position: sticky; left: 0; z-index: 2; box-shadow: 1px 0 0 var(--border); }
+.pl tr.plhead th { font-weight: 700; padding-top: .8rem; color: var(--text); }
+.pl tr.plhead td { border-bottom-color: var(--border); }
+.plnote { display: block; font-weight: 400; font-size: .72rem; color: var(--muted); }
+.pl tr.pl-sum th, .pl tr.pl-sum td { font-weight: 650; }
+.pl tr.pl-result th, .pl tr.pl-result td { font-weight: 750; border-top: 2px solid var(--axis); }
+.pl tr.pl-pct th, .pl tr.pl-pct td { color: var(--muted); }
+.pl td.negv { color: var(--bad); }
+.pl td.tap { cursor: pointer; }
+.pl td.tap:active { background: var(--hover); }
+.pl td:nth-last-child(2), .pl thead th:nth-last-child(2) { border-left: 1px solid var(--border); font-weight: 650; }
+.pl tr.plhead th { white-space: normal; }
