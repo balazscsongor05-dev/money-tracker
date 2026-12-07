@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.5';
+const APP_VERSION = '1.6';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -11,14 +11,14 @@ const DEFAULT_CATEGORIES = [
   ['Groceries', 'expense'], ['Eating out', 'expense'], ['Transport', 'expense'], ['Shopping', 'expense'],
   ['Bills & utilities', 'expense'], ['Subscriptions', 'expense'], ['Health & beauty', 'expense'],
   ['Travel', 'expense'], ['Entertainment', 'expense'], ['Cash', 'expense'], ['Transfers out', 'expense'], ['Other', 'expense'],
-  ['Salary', 'income'], ['Transfers in', 'income'], ['Refunds', 'income'], ['Other income', 'income'],
+  ['Salary', 'income'], ['Interest', 'income'], ['Transfers in', 'income'], ['Refunds', 'income'], ['Other income', 'income'],
   ['Investments', 'invest'],
-  ['Top-ups', 'ignore'], [IGN, 'ignore']
+  ['Savings', 'ignore'], ['Top-ups', 'ignore'], [IGN, 'ignore']
 ].map(([name, kind]) => ({ name, kind }));
 
 // First match wins. Keywords match whole words in the description, case-insensitive.
 const DEFAULT_RULES = [
-  ['pocket', IGN], ['savings vault', IGN], ['to savings', IGN], ['from savings', IGN],
+  ['pocket', 'Savings'], ['savings vault', 'Savings'], ['to savings', 'Savings'], ['from savings', 'Savings'], ['megtakarítási számla', 'Savings'],
   ['lightyear', 'Investments'], ['invest', 'Investments'], ['investment', 'Investments'], ['investments', 'Investments'],
   ['brokerage', 'Investments'],
   ['salary', 'Salary'], ['payroll', 'Salary'], ['munkabér', 'Salary'], ['bér', 'Salary'],
@@ -66,17 +66,20 @@ const idb = (() => {
 })();
 
 function freshState() {
-  return { version: 3, txs: [], rules: DEFAULT_RULES.map(r => ({ ...r })), categories: DEFAULT_CATEGORIES.map(c => ({ ...c })), fx: {}, receipts: [], productRules: {}, loans: [] };
+  return { version: 4, txs: [], rules: DEFAULT_RULES.map(r => ({ ...r })), categories: DEFAULT_CATEGORIES.map(c => ({ ...c })), fx: {}, receipts: [], productRules: {}, loans: [],
+    savings: [], wallet: [], items: [], bankSnaps: [], owner: null };
 }
 function migrate(s) {
   if (!s || !Array.isArray(s.txs)) return freshState();
   if (!Array.isArray(s.receipts)) s.receipts = [];
   if (!Array.isArray(s.loans)) s.loans = [];
+  for (const k of ['savings', 'wallet', 'items', 'bankSnaps']) if (!Array.isArray(s[k])) s[k] = [];
   if (!s.productRules || typeof s.productRules !== 'object') s.productRules = {};
   if (!Array.isArray(s.rules)) s.rules = DEFAULT_RULES.map(r => ({ ...r }));
   if (!Array.isArray(s.categories)) s.categories = DEFAULT_CATEGORIES.map(c => ({ ...c }));
   if (!s.fx || typeof s.fx !== 'object') s.fx = {};
-  if ((s.version || 1) < 3) {
+  if (!s.version) s.version = 1;
+  if (s.version < 3) {
     // 1.1: Investing type, top-ups no longer count as income, narrower default rules.
     for (const c of DEFAULT_CATEGORIES) if (!s.categories.some(x => x.name === c.name)) s.categories.push({ ...c });
     const top = s.categories.find(c => c.name === 'Top-ups');
@@ -85,7 +88,13 @@ function migrate(s) {
     for (const r of DEFAULT_RULES) if (!s.rules.some(x => x.kw === r.kw)) s.rules.push({ ...r });
     delete s.currency;
   }
-  s.version = 3;
+  if (s.version < 4) {
+    // 1.6: transfers to and from savings vaults get their own category (still not spending or income); interest is income.
+    for (const c of DEFAULT_CATEGORIES) if (!s.categories.some(x => x.name === c.name)) s.categories.push({ ...c });
+    for (const r of s.rules) if (r.cat === IGN && ['pocket', 'savings vault', 'to savings', 'from savings'].includes(r.kw)) r.cat = 'Savings';
+    for (const r of DEFAULT_RULES) if (!s.rules.some(x => x.kw === r.kw)) s.rules.push({ ...r });
+  }
+  s.version = 4;
   return s;
 }
 let state = freshState();
@@ -117,7 +126,10 @@ const kindOf = c => { const m = state.categories.find(x => x.name === c); return
 function catOf(t) {
   if (t.loan) return LOAN_CAT; // lent / borrowed / repaid: not spending or income
   if (t.cat && kindOf(t.cat)) return t.cat;
+  if (t.acct === 'savings') return kindOf('Interest') ? 'Interest' : 'Other income'; // interest paid into a vault
   if (t.type === 'EXCHANGE' && kindOf(IGN)) return IGN;
+  // Money moving between your own accounts (the name on your statement) is neither spending nor income.
+  if (state.owner && kindOf(IGN) && nameIn(t.desc, state.owner)) return IGN;
   for (const r of state.rules) if (kwMatch(t.desc, r.kw) && kindOf(r.cat)) return r.cat;
   const pick = (...names) => names.find(kindOf) || (t.amount > 0 ? 'Other income' : 'Other');
   switch (t.type) {
@@ -174,12 +186,16 @@ function hufOf(t) {
 }
 const fxFailed = new Set();
 async function ensureRates() {
-  const need = {};
-  for (const t of state.txs) {
-    if (t.currency === BASE || fxFailed.has(t.currency)) continue;
-    const n = need[t.currency] || (need[t.currency] = { min: t.date, max: t.date });
-    if (t.date < n.min) n.min = t.date; if (t.date > n.max) n.max = t.date;
-  }
+  const need = {}, today0 = todayISO();
+  const want = (cur, date) => {
+    if (cur === BASE || fxFailed.has(cur)) return;
+    const n = need[cur] || (need[cur] = { min: date, max: date });
+    if (date < n.min) n.min = date; if (date > n.max) n.max = date;
+  };
+  for (const t of state.txs) want(t.currency, t.date);
+  // Balance-sheet values in other currencies are shown at today's rate (and at month ends in between).
+  for (const i of state.items) for (const x of i.snaps) { want(i.cur, x.date); want(i.cur, today0); }
+  for (const x of [...state.savings, ...state.bankSnaps]) if (x.amount) { want(x.cur, x.date); want(x.cur, today0); }
   let changed = false;
   for (const [cur, { min, max }] of Object.entries(need)) {
     const f = state.fx[cur];
@@ -249,7 +265,7 @@ function parseRevolut(text, stats, seen) {
   const h = rows[0].map(x => x.trim().toLowerCase());
   const col = n => h.indexOf(n);
   const iType = col('type'), iProd = col('product'), iStart = col('started date'), iDone = col('completed date'),
-        iDesc = col('description'), iAmt = col('amount'), iFee = col('fee'), iCur = col('currency'), iState = col('state');
+        iDesc = col('description'), iAmt = col('amount'), iFee = col('fee'), iCur = col('currency'), iState = col('state'), iBal = col('balance');
   const iDate = iStart >= 0 ? iStart : iDone;
   if (iDate < 0 || iDesc < 0 || iAmt < 0) {
     throw new Error('This doesn\'t look like a Revolut account statement (CSV from the "Excel" option).');
@@ -264,29 +280,68 @@ function parseRevolut(text, stats, seen) {
     const date = parseDate(g(iDate) || g(iDone));
     const amt = parseNum(g(iAmt)), fee = parseNum(g(iFee)) || 0;
     if (!date || isNaN(amt)) { stats.bad++; continue; }
-    const t = { date, desc: g(iDesc) || '(no description)', amount: round2(amt - fee), currency: (g(iCur) || 'HUF').toUpperCase(), type: g(iType).toUpperCase() };
+    const t = { date, desc: g(iDesc) || '(no description)', amount: round2(amt - fee), currency: (g(iCur) || 'HUF').toUpperCase(), type: g(iType).toUpperCase(), src: 'csv' };
+    const bal = parseNum(g(iBal)); if (!isNaN(bal)) t.bal = bal;
     t.id = [g(iDate), t.desc, g(iAmt), t.currency, t.type].join('|');
-    if (seen.has(t.id)) { stats.dup++; continue; }
+    if (seen.has(t.id)) { stats.dup++; fillBalance(stats.byId && stats.byId.get(t.id), t); continue; }
+    const tw = twinOf(t, out, stats.used);
+    if (tw) { stats.dup++; fillBalance(tw, t); continue; }
     seen.add(t.id); out.push(t); stats.added++;
   }
   return out;
 }
-const newStats = () => ({ added: 0, dup: 0, notDone: 0, otherProduct: 0, bad: 0 });
+const newStats = () => ({ added: 0, dup: 0, notDone: 0, otherProduct: 0, bad: 0, used: new Set(), byId: new Map(state.txs.map(t => [t.id, t])) });
+// A statement imported earlier without balances gets them from a newer import of the same transactions.
+function fillBalance(old, t) { if (old && old.bal == null && t.bal != null) old.bal = t.bal; }
+// The same Revolut transaction from a CSV and from a PDF: same currency and amount, and the same balance after it
+// (or, if one of them has no balance, dates at most 3 days apart). Each one is matched once.
+function twinOf(t, batch, used) {
+  const dn = d => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 864e5;
+  const src = x => x.src || 'csv';
+  const hit = [...state.txs, ...batch].find(x => !x.manual && x.acct !== 'savings' && !used.has(x) && src(x) !== src(t) && x.currency === t.currency &&
+    Math.abs(x.amount - t.amount) < 0.005 && (x.bal != null && t.bal != null ? Math.abs(x.bal - t.bal) < 0.005 : Math.abs(dn(x.date) - dn(t.date)) <= 3));
+  if (hit) used.add(hit);
+  return hit;
+}
+// Transactions from a Revolut PDF statement.
+function pdfTransactions(res, stats, seen, batch) {
+  const out = [];
+  for (const x of res.txs) {
+    const t = { ...x, amount: round2(x.amount), src: 'pdf' };
+    t.id = ['pdf', t.date, t.amount, t.bal, t.currency].join('|');
+    if (seen.has(t.id)) { stats.dup++; continue; }
+    const tw = twinOf(t, [...batch, ...out], stats.used);
+    if (tw) { stats.dup++; fillBalance(tw, t); continue; }
+    seen.add(t.id); out.push(t); stats.added++;
+  }
+  return out;
+}
 // All or nothing: if any file can't be read, nothing is added.
 async function importFiles(files) {
-  const stats = newStats(), seen = new Set(state.txs.map(t => t.id)), batch = [];
+  const stats = newStats(), seen = new Set(state.txs.map(t => t.id)), batch = [], pdfs = [];
   for (const f of files) {
     try {
-      if (/\.pdf$/i.test(f.name)) throw new Error('That\'s a PDF. For your Revolut account, export the statement in the "Excel" format (a .csv file). Investment PDFs come in a later version.');
-      batch.push(...parseRevolut(await f.text(), stats, seen));
+      if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
+        sheet.show(`<h2>Reading ${esc(f.name)}…</h2><p class="hint">The first time, the PDF reader (about 2 MB) is downloaded once. Your statement never leaves the phone.</p>`);
+        let lines;
+        try { lines = await pdfToLines(new Uint8Array(await f.arrayBuffer())); }
+        catch (e) { throw new Error(navigator.onLine === false ? 'The PDF reader isn\'t downloaded yet. Connect to the internet once and try again.' : 'Couldn\'t open this PDF.'); }
+        const res = parseStatementPdf(lines);
+        if (res.kind === 'bank') batch.push(...pdfTransactions(res, stats, seen, batch));
+        pdfs.push(res);
+      } else batch.push(...parseRevolut(await f.text(), stats, seen));
     } catch (e) {
+      sheet.hide();
       toast(`${files.length > 1 ? `<b>${esc(f.name)}</b>: ` : ''}${esc(e.message)}${files.length > 1 ? ' Nothing was imported.' : ''}`, true);
       return;
     }
   }
-  afterImport(batch, stats);
+  sheet.hide();
+  const notes = pdfs.flatMap(r => r.kind === 'bank' ? applyBankPdf(r) : applyInvestPdf(r));
+  const onlyInvest = pdfs.length && pdfs.every(r => r.kind === 'invest');
+  afterImport(batch, stats, notes, onlyInvest ? '#wealth' : '#overview');
 }
-function afterImport(batch, stats) {
+function afterImport(batch, stats, notes = [], go = '#overview') {
   state.txs.push(...batch);
   state.txs.sort((a, b) => a.date.localeCompare(b.date));
   linkReceipts();
@@ -298,8 +353,9 @@ function afterImport(batch, stats) {
   if (stats.notDone) extra.push(`${stats.notDone} pending or declined`);
   if (stats.otherProduct) extra.push(`${stats.otherProduct} from savings`);
   if (stats.bad) extra.push(`${stats.bad} unreadable`);
-  toast(`Imported <b>${stats.added}</b> new transaction${stats.added === 1 ? '' : 's'}.` + (extra.length ? ` Skipped ${extra.join(', ')}.` : ''));
-  location.hash = '#overview';
+  const msg = go === '#wealth' && !stats.added && !stats.dup ? '' : `Imported <b>${stats.added}</b> new transaction${stats.added === 1 ? '' : 's'}.` + (extra.length ? ` Skipped ${extra.join(', ')}.` : '');
+  toast([msg, notes.length ? 'Balance sheet: ' + esc(notes.join(', ').replace(/\.$/, '')) + '.' : ''].filter(Boolean).join(' '));
+  location.hash = go;
   render();
 }
 
@@ -710,15 +766,6 @@ function renderTxList() {
   }));
 }
 
-function renderWealth(view) {
-  view.innerHTML = `<div id="loans"></div>
-    <section class="card">
-      <h2>Balance sheet: coming next</h2>
-      <p class="muted small">Your net worth over time: Revolut balance, cash, savings, investments and loans, with the date each number is from.</p>
-    </section>`;
-  renderLoansSection($('#loans'));
-}
-
 function renderSettings(view) {
   const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
   const curs = currencies();
@@ -727,9 +774,10 @@ function renderSettings(view) {
       <h2>Import from Revolut</h2>
       <ol class="steps">
         <li>In the Revolut app, open your account and tap <b>…</b> → <b>Statement</b> (names can vary slightly between app versions).</li>
-        <li>Choose <b>Excel</b>, pick the period, and tap <b>Generate</b>.</li>
+        <li>Choose <b>PDF</b> (it also has your savings vaults and their interest) or <b>Excel</b>, pick the period, and tap <b>Generate</b>.</li>
         <li>In the share sheet, choose <b>Save to Files</b>.</li>
-        <li>Come back here, tap the button below and pick the file. Already imported transactions are skipped, so overlapping periods are fine.</li>
+        <li>Come back here, tap the button below and pick the file. Already imported transactions are skipped, so overlapping periods and mixing PDF and Excel are fine.</li>
+        <li>Lightyear and Revolut Invest statements (PDF) update your investments in Wealth.</li>
       </ol>
       <button class="primary" style="width:100%" data-action="import">Import statement</button>
     </section>
@@ -771,8 +819,8 @@ function renderSettings(view) {
   $('#restoreBtn').onclick = () => $('#restoreFile').click();
   $('#clearBtn').onclick = () => {
     if (!state.txs.length && !state.receipts.length) return toast('There are no transactions to delete.');
-    if (!confirm(`Delete all ${state.txs.length} transactions${state.receipts.length ? ` and ${state.receipts.length} receipts` : ''}${state.loans.length ? ` and ${state.loans.length} loans` : ''} from this phone? Your category rules are kept.`)) return;
-    state.txs = []; state.receipts = []; state.loans = []; ui.month = null; ui.catFilter = null; save(); render(); toast('All transactions deleted.');
+    if (!confirm(`Delete all ${state.txs.length} transactions${state.receipts.length ? ` and ${state.receipts.length} receipts` : ''}${state.loans.length ? ` and ${state.loans.length} loans` : ''}, and your balance sheet values, from this phone? Your category rules are kept.`)) return;
+    state.txs = []; state.receipts = []; state.loans = []; state.savings = []; state.wallet = []; state.items = []; state.bankSnaps = []; state.owner = null; ui.month = null; ui.catFilter = null; save(); render(); toast('All transactions deleted.');
   };
   $('#ruleForm').onsubmit = e => {
     e.preventDefault();
@@ -1087,8 +1135,12 @@ function loadDemo() {
     add(26, 'EXCHANGE', 'Exchanged from HUF', '50.00', 'EUR');
     if (k === 0) add(last, 'CARD_PAYMENT', 'Lidl', '-6400', 'HUF', 'PENDING');
   }
+  // Balance after each transaction, as in a real statement
+  const head = lines.shift(), bal = { HUF: 180000, EUR: 0 };
+  lines.sort((a, b) => a.split(',')[2].localeCompare(b.split(',')[2]));
+  const withBal = lines.map(l => { const c = l.split(','); if (c[8] !== 'COMPLETED') return l; bal[c[7]] = round2(bal[c[7]] + Number(c[5])); c[9] = String(bal[c[7]]); return c.join(','); });
   const stats = newStats();
-  afterImport(parseRevolut(lines.join('\n'), stats, new Set(state.txs.map(t => t.id))), stats);
+  afterImport(parseRevolut([head, ...withBal].join('\n'), stats, new Set(state.txs.map(t => t.id))), stats);
 }
 
 /* ---------- Start ---------- */

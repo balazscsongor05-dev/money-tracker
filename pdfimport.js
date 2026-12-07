@@ -1,0 +1,170 @@
+'use strict';
+/* Money Tracker – reading PDF statements on the phone (pdf.js, bundled in pdf/, loaded on first use).
+   Three kinds are recognised:
+     • Revolut account statement ("Egyedi kivonat", Hungarian): current-account transactions with the balance after
+       each one, savings (vault) opening and closing balances, daily savings interest per vault, the holder's name.
+     • Revolut Invest account statement (English): total value per currency at the end of the period.
+     • Lightyear statement (Hungarian): portfolio total on the value date.
+   Nothing leaves the phone. The parsers work on text lines, so they can be tested on a computer too. */
+
+const HU_MONTHS = ['január', 'február', 'március', 'április', 'május', 'június', 'július', 'augusztus', 'szeptember', 'október', 'november', 'december'];
+const EN_MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const iso = (y, m, d) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+
+// "2026. nov. 1.", "2026. november 1.", "2026. 11. 01." -> "2026-11-01"
+function huDate(s) {
+  const m = String(s).match(/(\d{4})\.\s*([a-záéíóöőúüű]+|\d{1,2})\.?\s*(\d{1,2})\./i);
+  if (!m) return null;
+  let mo = +m[2];
+  if (!mo) { const k = m[2].toLowerCase(); mo = HU_MONTHS.findIndex(n => n.startsWith(k)) + 1; }
+  return mo >= 1 && mo <= 12 ? iso(m[1], mo, m[3]) : null;
+}
+// "30 Nov 2026" -> "2026-11-30"
+function enDate(s) {
+  const m = String(s).match(/(\d{1,2}) ([A-Za-z]{3})[a-z]* (\d{4})/);
+  if (!m) return null;
+  const mo = EN_MONTHS.indexOf(m[2].toLowerCase()) + 1;
+  return mo ? iso(m[3], mo, m[1]) : null;
+}
+// "1 245 686,39 HUF", "-573 259,35", "102 092 Ft" -> number
+const huNum = s => Number(String(s).replace(/[^\d,\-]/g, '').replace(',', '.'));
+// "US$164.50", "€1,234.56" -> number
+const enNum = s => Number(String(s).replace(/[^\d.\-]/g, ''));
+const HU_AMOUNTS = /-?\d{1,3}(?:[   ]\d{3})*,\d{2}/g;
+const curOfSymbol = s => /HUF|Ft/.test(s) ? 'HUF' : /€|EUR/.test(s) ? 'EUR' : /\$|USD/.test(s) ? 'USD' : /£|GBP/.test(s) ? 'GBP' : null;
+
+// pdf.js text items -> lines [{ p, y, items: [{ x, s }], text }], top to bottom, page by page.
+async function pdfToLines(data) {
+  const pdfjs = await import('./pdf/pdf.min.mjs');
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL('./pdf/pdf.worker.min.mjs', location.href).href;
+  const doc = await pdfjs.getDocument({ data, isEvalSupported: false }).promise;
+  const pages = [];
+  for (let p = 1; p <= doc.numPages; p++) {
+    const tc = await (await doc.getPage(p)).getTextContent();
+    pages.push(tc.items.map(it => ({ x: it.transform[4], y: it.transform[5], s: it.str })));
+  }
+  return itemsToLines(pages);
+}
+function itemsToLines(pages) {
+  const out = [];
+  pages.forEach((items, i) => {
+    const its = items.filter(it => it.s && it.s.trim()).sort((a, b) => b.y - a.y || a.x - b.x);
+    let cur = null;
+    for (const it of its) {
+      if (!cur || Math.abs(cur.y - it.y) > 3) { cur = { p: i + 1, y: it.y, items: [] }; out.push(cur); }
+      cur.items.push({ x: it.x, s: it.s.trim() });
+    }
+  });
+  out.forEach(l => { l.items.sort((a, b) => a.x - b.x); l.text = l.items.map(i => i.s).join(' '); });
+  return out;
+}
+
+function parseStatementPdf(lines) {
+  const all = lines.map(l => l.text).join('\n');
+  if (/Lightyear-számlakivonat/.test(all)) return parseLightyearPdf(lines);
+  if (/Account summary/.test(all) && /Revolut Securities/.test(all)) return parseRevolutInvestPdf(lines);
+  if (/Egyedi kivonat/.test(all) && /Folyószámlák/.test(all)) return parseRevolutBankPdf(lines);
+  throw new Error('This PDF isn\'t a statement the app can read. It reads Revolut account statements (in Hungarian), Revolut Invest statements and Lightyear statements.');
+}
+
+/* ---------- Revolut account statement ---------- */
+const PDF_TYPE = [[/kereskedő/i, 'CARD_PAYMENT'], [/feltöltés/i, 'TOPUP'], [/készpénz|atm/i, 'ATM'], [/visszatérítés/i, 'CARD_REFUND'],
+  [/átváltás|csere/i, 'EXCHANGE'], [/egyéb|átutalás/i, 'TRANSFER']];
+function parseRevolutBankPdf(lines) {
+  const res = { kind: 'bank', from: null, to: null, owner: null, txs: [], balances: [], interest: [] };
+  const per = lines.find(l => /\d{4}\. \S+ \d{1,2}\.\s*-\s*\d{4}\. \S+ \d{1,2}\./.test(l.text));
+  if (per) { const [a, b] = per.text.split(/\s-\s/); res.from = huDate(a); res.to = huDate(b); }
+  const isPageHead = t => /^Egyedi kivonat$|készült$|^\d{4}\. \S+ \d{1,2}\.\s*-\s*\d{4}/.test(t);
+  const first = lines.find(l => l.p === 1 && !isPageHead(l.text));
+  if (first && /^[A-ZÁÉÍÓÖŐÚÜŰ][A-ZÁÉÍÓÖŐÚÜŰa-záéíóöőúüű .'-]+$/.test(first.text) && first.text.split(' ').length >= 2) res.owner = first.text;
+
+  let sec = null, cur = null, cols = {}, row = null;
+  const endRow = () => { if (row) { (sec === 'curTx' ? bankRow : interestRow)(row, cols, cur, res); row = null; } };
+  lines.forEach((l, i) => {
+    const t = l.text, x0 = l.items[0].x;
+    if (row && l.p !== row.p) endRow();
+    if (isPageHead(t)) return;
+    if (/Összefoglalók$/.test(t)) { endRow(); sec = /^Megtakarítási/.test(t) ? 'savSum' : /^Folyószámlák/.test(t) ? 'curSum' : null; return; }
+    if (/Tranzakciókivonatok$|Transaction Statements$/.test(t)) { endRow(); cols = {}; sec = /^Megtakarítási/.test(t) ? 'savTx' : /^Folyószámlák/.test(t) ? 'curTx' : null; return; }
+    const acc = t.match(/^(Személyes számla|Megtakarítások) \(([A-Z]{3})\)$/);
+    if (acc) { endRow(); cur = acc[2]; return; }
+    if (!sec) return;
+    if (sec === 'curSum' || sec === 'savSum') {
+      const k = /^Nyitóegyenleg/.test(t) ? 'open' : /^Záróegyenleg/.test(t) ? 'close' : null;
+      if (!k || !cur) return;
+      // The amount in the account's own currency (a converted HUF amount can come first or on the next line).
+      const toks = [...l.items.slice(1), ...((lines[i + 1] && lines[i + 1].items[0].x > 300) ? lines[i + 1].items : [])].map(x => x.s);
+      const tok = toks.find(s => curOfSymbol(s) === cur) || toks[0];
+      if (tok != null) res.balances.push({ acct: sec === 'savSum' ? 'savings' : 'current', cur, kind: k, date: k === 'open' ? res.from : res.to, amount: huNum(tok) });
+      return;
+    }
+    // Transaction tables
+    // Column positions from the table header (its labels are spread over two or three lines)
+    const pb = l.items.find(it => /^Pénz be/.test(it.s)); if (pb) cols.amt = pb.x;
+    const gr = l.items.find(it => it.s === 'Gross'); if (gr && cols.num == null) cols.num = gr.x;
+    if (l.items.some(it => it.s === 'Dátum')) {
+      endRow();
+      for (const it of l.items) { if (it.s === 'Leírás') cols.desc = it.x; if (it.s === 'Kategória') cols.cat = it.x; }
+      return;
+    }
+    if (/^Végösszeg/.test(t)) { endRow(); return; }
+    const startsRow = x0 < (cols.desc || 70) - 10 && /^\d{4}\.\s/.test(l.items[0].s);
+    if (startsRow) { endRow(); row = { p: l.p, lines: [l] }; }
+    else if (row) row.lines.push(l);
+  });
+  endRow();
+  return res;
+}
+function bankRow(row, cols, cur, res) {
+  const its = row.lines.flatMap(l => l.items), descX = cols.desc - 5, catX = (cols.cat || 1e9) - 5, amtX = (cols.amt || catX + 60) - 5;
+  const dateTxt = its.filter(i => i.x < descX).map(i => i.s).join(' ');
+  let desc = its.filter(i => i.x >= descX && i.x < catX).map(i => i.s).join(' ').replace(/\s+/g, ' ').trim();
+  let cat = its.filter(i => i.x >= catX && i.x < amtX).map(i => i.s).join(' ').trim();
+  // A long description can run into the category column and come out as one piece of text.
+  const run = !cat && desc.match(/^(.*\S)\s+(Kereskedő|Egyéb|Feltöltés|Készpénz\S*|Visszatérítés|Átváltás)$/);
+  if (run) { desc = run[1]; cat = run[2]; }
+  const nums = (its.filter(i => i.x >= amtX).map(i => i.s).join(' ').match(HU_AMOUNTS) || []).map(huNum);
+  const date = huDate(dateTxt);
+  if (!date || nums.length < 2) return;
+  const type = (PDF_TYPE.find(([re]) => re.test(cat)) || [, ''])[1];
+  res.txs.push({ date, desc: desc || '(no description)', amount: nums[0], bal: nums[1], currency: cur || 'HUF', type });
+}
+function interestRow(row, cols, cur, res) {
+  const its = row.lines.flatMap(l => l.items), descX = (cols.desc || 70) - 5, numX = (cols.num || 300) - 5;
+  const date = huDate(its.filter(i => i.x < descX).map(i => i.s).join(' '));
+  const desc = its.filter(i => i.x >= descX && i.x < numX).map(i => i.s).join(' ');
+  const nums = its.filter(i => i.x >= numX).map(i => i.s).join(' ').match(HU_AMOUNTS) || [];
+  if (!date || !nums.length || !/kamat/i.test(desc)) return;
+  const vault = (desc.match(/„(.+?)”/) || desc.match(/"(.+?)"/) || [])[1] || 'Savings';
+  res.interest.push({ date, vault, cur: cur || 'HUF', amount: huNum(nums[nums.length - 1]) });
+}
+
+/* ---------- Revolut Invest (stocks) ---------- */
+function parseRevolutInvestPdf(lines) {
+  const res = { kind: 'invest', values: [] };
+  const per = lines.find(l => /Period/.test(l.text) && / - /.test(l.text));
+  const to = per ? enDate(per.text.split(' - ').pop()) : null;
+  let cur = null;
+  for (const l of lines) {
+    const m = l.text.match(/^([A-Z]{3}) Account summary$/);
+    if (m) { cur = m[1]; continue; }
+    if (cur && /^Total\b/.test(l.text) && l.items.length >= 2) {
+      if (!res.values.some(v => v.cur === cur)) res.values.push({ name: `Revolut Invest (${cur})`, cur, date: to, amount: enNum(l.items[l.items.length - 1].s) });
+      cur = null;
+    }
+  }
+  if (!res.values.length || !to) throw new Error('Couldn\'t find the account totals in this Revolut Invest statement.');
+  return res;
+}
+
+/* ---------- Lightyear ---------- */
+function parseLightyearPdf(lines) {
+  const tot = lines.find(l => /^Portfólió összesen/.test(l.text));
+  const vd = lines.find(l => /^Értéknap:/.test(l.text)) || lines.find(l => /^Időszak:/.test(l.text));
+  const date = vd ? huDate(vd.text.split(/[–-]/).pop()) : null;
+  if (!tot || !date) throw new Error('Couldn\'t find the portfolio total in this Lightyear statement.');
+  const txt = tot.items.slice(1).map(i => i.s).join(' ');
+  return { kind: 'invest', values: [{ name: 'Lightyear', cur: curOfSymbol(txt) || 'HUF', date, amount: huNum(txt) }] };
+}
+
+if (typeof module !== 'undefined') module.exports = { huDate, enDate, huNum, itemsToLines, parseStatementPdf };

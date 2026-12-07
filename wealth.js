@@ -1,0 +1,387 @@
+'use strict';
+/* Money Tracker – balance sheet: what you have and what you owe, today and at the end of each month.
+   Every number comes from somewhere you can see:
+     Revolut account  balance after each transaction (Balance column of the CSV, or the PDF statement)
+     Savings          vault total from a PDF statement (or typed in), moved forward/back by transfers to and from
+                      the vaults (category Savings) and by the interest on the statement
+     Cash             a wallet count, then + withdrawals − cash spent (only shown once you have counted)
+     Investments      value from a Lightyear / Revolut Invest statement (or typed in) + money put in since
+     Loans            what is still open on that day (loans.js)
+     Other            anything else you own or owe, typed in with the date
+   State: state.savings [{ date, cur, amount }], state.wallet [{ date, amount }],
+          state.items [{ id, name, type: 'invest'|'asset'|'debt', cur, snaps: [{ date, amount }] }]. */
+
+const SAVINGS = 'Savings';
+const ITEM_TYPES = { invest: 'Investment', asset: 'Something you own', debt: 'Something you owe' };
+const dayNum = d => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 864e5;
+const monthEnd = m => shiftDay(addMonths(m, 1) + '-01', -1);
+const newItemId = () => 'item|' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const dayText = d => dayLabel(d).replace(/\.$/, ''); // no double full stop after Hungarian dates
+const toHuf = (v, cur, d) => { if (cur === BASE) return v; const r = rateOn(cur, d); return r == null ? null : v * r; };
+
+// Value at the end of day d, from known values (snaps, each at the end of its day) and movements (flows) between them.
+// Before the first known value it walks back from it (back = true); with no known value at all it adds up the movements.
+function anchoredAt(snaps, flows, d, back = true) {
+  let prev = null, next = null;
+  for (const s of snaps) {
+    if (s.date <= d) { if (!prev || s.date >= prev.date) prev = s; }
+    else if (!next || s.date < next.date) next = s;
+  }
+  const sumF = (a, b) => flows.reduce((acc, f) => (f.date > a && f.date <= b ? acc + f.v : acc), 0);
+  if (prev) return { v: prev.amount + sumF(prev.date, d), asOf: prev.date, since: sumF(prev.date, d) };
+  if (!back) return null;
+  if (next) return { v: next.amount - sumF(d, next.date), asOf: next.date, since: 0 };
+  if (flows.some(f => f.date <= d)) return { v: sumF('0000', d), est: true, since: 0 };
+  return null;
+}
+
+/* ---------- Revolut account ---------- */
+const isBankTx = t => !t.manual && t.acct !== 'savings';
+function bankAt(d) {
+  const byCur = {};
+  state.txs.forEach((t, i) => { if (isBankTx(t)) (byCur[t.currency] || (byCur[t.currency] = [])).push({ t, i }); });
+  for (const s of state.bankSnaps || []) (byCur[s.cur] || (byCur[s.cur] = []));
+  let total = 0, asOf = null, known = false, missing = false;
+  for (const [cur, list] of Object.entries(byCur)) {
+    // Last known balance on or before d. On a day with several transactions, the last one is the one nothing follows.
+    const pts = list.filter(({ t }) => t.bal != null && t.date <= d);
+    const day = pts.length ? pts[pts.length - 1].t.date : null;
+    let best = null;
+    if (day) {
+      const same = pts.filter(({ t }) => t.date === day);
+      best = (same.find(p => !same.some(q => q !== p && Math.abs(q.t.bal - q.t.amount - p.t.bal) < 0.005)) || same[same.length - 1]);
+    }
+    const snap = (state.bankSnaps || []).filter(s => s.cur === cur && s.date <= d).sort((a, b) => a.date.localeCompare(b.date)).pop();
+    let v, from, fromIdx = -1;
+    if (snap && (!best || snap.date > best.t.date)) { v = snap.amount; from = snap.date; }
+    else if (best) { v = best.t.bal; from = best.t.date; fromIdx = best.i; }
+    else { if (list.some(({ t }) => t.date <= d)) missing = true; continue; }
+    // Transactions after that without a balance (older imports) still move it.
+    for (const { t, i } of list) if (t.bal == null && t.date <= d && (t.date > from || (t.date === from && i > fromIdx && fromIdx >= 0))) v += t.amount;
+    const h = toHuf(v, cur, d);
+    if (h == null) { missing = true; continue; }
+    if (Math.abs(v) > 0.5 || cur === BASE) { total += h; known = true; if (!asOf || from > asOf) asOf = from; }
+  }
+  return known ? { v: total, asOf, missing } : (missing ? { v: null, missing } : null);
+}
+
+/* ---------- Savings vaults ---------- */
+function savingsFlows() {
+  const out = [];
+  for (const t of state.txs) {
+    if (t.acct === 'savings') { // interest, per day
+      for (const [date, a] of Object.entries(t.days || { [t.date]: t.amount })) { const v = toHuf(a, t.currency, date); if (v != null) out.push({ date, v }); }
+    } else if (!t.loan && catOf(t) === SAVINGS) { const v = hufOf(t); if (v != null) out.push({ date: t.date, v: -v }); }
+  }
+  return out;
+}
+function savingsSnaps() {
+  const byDate = {};
+  for (const s of state.savings) { const v = toHuf(s.amount, s.cur, s.date); if (v != null) byDate[s.date] = (byDate[s.date] || 0) + v; }
+  return Object.entries(byDate).map(([date, amount]) => ({ date, amount }));
+}
+
+/* ---------- Cash wallet ---------- */
+function cashFlows() {
+  const out = [];
+  for (const t of state.txs) {
+    const v = hufOf(t);
+    if (v == null) continue;
+    if (t.manual && t.pay === 'cash' && (t.loan || kindOf(catOf(t)) !== 'ignore')) out.push({ date: t.date, v });
+    else if (!t.manual && v < 0 && catOf(t) === CASH) out.push({ date: t.date, v: -v });
+  }
+  return out;
+}
+
+/* ---------- Investments and other items ---------- */
+// Money put into (or taken out of) investments, given to the investment whose name is in the description,
+// or to the only one there is.
+function investFlows() {
+  const inv = state.items.filter(i => i.type === 'invest'), per = {}, loose = [];
+  for (const t of state.txs) {
+    if (t.loan || kindOf(catOf(t)) !== 'invest') continue;
+    const v = hufOf(t);
+    if (v == null) continue;
+    const it = inv.find(i => nameIn(t.desc, i.name.replace(/\(.*?\)/g, ''))) || (inv.length === 1 ? inv[0] : null);
+    if (it) (per[it.id] || (per[it.id] = [])).push({ date: t.date, huf: -v });
+    else loose.push({ date: t.date, v: -v });
+  }
+  return { per, loose };
+}
+function itemAt(it, d, flowsHuf) {
+  const snaps = it.snaps.map(s => ({ date: s.date, amount: s.amount }));
+  if (it.type !== 'invest') {
+    const s = snaps.filter(x => x.date <= d).sort((a, b) => a.date.localeCompare(b.date)).pop();
+    if (!s) return null;
+    const v = toHuf(s.amount, it.cur, d);
+    return v == null ? null : { v, asOf: s.date };
+  }
+  // Money put in, in the investment's own currency
+  const flows = (flowsHuf || []).map(f => { const r = it.cur === BASE ? 1 : rateOn(it.cur, f.date); return r ? { date: f.date, v: f.huf / r } : null; }).filter(Boolean);
+  const a = anchoredAt(snaps, flows, d, true);
+  if (!a) return null;
+  const v = toHuf(a.v, it.cur, d);
+  return v == null ? null : { ...a, v, since: toHuf(a.since, it.cur, d) };
+}
+
+/* ---------- Loans on a given day ---------- */
+function loansAt(d) {
+  let lent = 0, owe = 0;
+  for (const l of state.loans) {
+    if (l.date > d) continue;
+    let left = l.amount - l.payments.filter(p => p.date <= d).reduce((a, p) => a + p.amount, 0);
+    if (l.forgiven && l.forgiven.date <= d) left -= l.forgiven.amount;
+    left = Math.max(0, left);
+    if (isLent(l)) lent += left; else owe += left;
+  }
+  return { lent, owe };
+}
+
+/* ---------- The balance sheet on one day ---------- */
+function balanceSheet(d) {
+  const rows = [], inv = investFlows();
+  const bank = bankAt(d);
+  rows.push({ key: 'bank', side: 'a', label: 'Revolut account', ...(bank || { v: null }) });
+  const sav = anchoredAt(savingsSnaps(), savingsFlows(), d, true);
+  if (sav || state.savings.length) rows.push({ key: 'savings', side: 'a', label: 'Savings vaults', ...(sav || { v: null }) });
+  const wal = anchoredAt(state.wallet, cashFlows(), d, false);
+  rows.push({ key: 'cash', side: 'a', label: 'Cash', ...(wal || { v: null }) });
+  for (const it of state.items.filter(i => i.type === 'invest')) {
+    const x = itemAt(it, d, inv.per[it.id]);
+    rows.push({ key: it.id, item: it, side: 'a', label: it.name, ...(x || { v: null }) });
+  }
+  const loose = anchoredAt([], inv.loose, d, true);
+  if (loose && loose.v) rows.push({ key: 'invest', side: 'a', label: state.items.some(i => i.type === 'invest') ? 'Other investments (put in)' : 'Investments (put in)', ...loose });
+  const ln = loansAt(d);
+  if (ln.lent || state.loans.some(isLent)) rows.push({ key: 'lent', side: 'a', label: 'Owed to me', v: ln.lent });
+  for (const it of state.items.filter(i => i.type === 'asset')) rows.push({ key: it.id, item: it, side: 'a', label: it.name, ...(itemAt(it, d) || { v: null }) });
+  if (ln.owe || state.loans.some(l => !isLent(l))) rows.push({ key: 'owe', side: 'l', label: 'I owe', v: ln.owe });
+  for (const it of state.items.filter(i => i.type === 'debt')) rows.push({ key: it.id, item: it, side: 'l', label: it.name, ...(itemAt(it, d) || { v: null }) });
+  const sum = side => rows.filter(r => r.side === side && r.v != null).reduce((a, r) => a + r.v, 0);
+  const assets = sum('a'), debts = sum('l');
+  return { d, rows, assets, debts, net: assets - debts };
+}
+
+/* ---------- Wealth tab ---------- */
+function wealthMonths() {
+  const ds = [...state.txs.map(t => t.date), ...state.savings.map(s => s.date), ...state.wallet.map(s => s.date),
+    ...state.items.flatMap(i => i.snaps.map(s => s.date)), ...state.loans.map(l => l.date)];
+  if (!ds.length) return [];
+  const first = ds.sort()[0].slice(0, 7), now = todayISO().slice(0, 7), out = [];
+  for (let m = first; m <= now && out.length < 60; m = addMonths(m, 1)) out.push(m);
+  return out;
+}
+const asOfText = r => {
+  if (r.key === 'bank') return r.asOf ? `last balance ${dayLabel(r.asOf)}` : 'import a statement to see it';
+  if (r.key === 'cash') return r.asOf ? `counted ${dayLabel(r.asOf)}${Math.round(r.since) ? `, ${r.since > 0 ? '+' : '−'}${fmt(Math.abs(r.since))} since` : ''}` : 'tap to count your wallet';
+  if (r.key === 'lent' || r.key === 'owe') return 'open loans';
+  if (r.key === 'invest') return 'money put in, not its value';
+  if (r.est) return 'from your transfers; tap to enter the balance';
+  if (!r.asOf) return 'tap to enter';
+  const s = r.since && Math.round(r.since) ? `, ${r.since > 0 ? '+' : '−'}${fmt(Math.abs(r.since))} ${r.key === 'savings' ? 'moved' : 'put in'} since` : '';
+  return `${r.asOf > todayISO() ? 'from' : 'as of'} ${dayLabel(r.asOf)}${s}`;
+};
+
+function renderWealth(view) {
+  const today = todayISO(), bs = balanceSheet(today), ms = wealthMonths();
+  const prevEnd = ms.length > 1 ? balanceSheet(monthEnd(ms[ms.length - 2])) : null;
+  const line = r => `<li class="bsrow" data-bs="${esc(r.key)}"><span class="bslabel">${esc(r.label)}<small class="muted">${esc(asOfText(r))}</small></span><b class="${r.v == null ? 'muted' : ''}">${r.v == null ? '–' : esc(fmt(r.side === 'l' ? -r.v : r.v))}</b></li>`;
+  view.innerHTML = (ms.length ? `
+    <section class="card networth">
+      <p class="muted small">Net worth today</p>
+      <p class="big">${esc(fmt(bs.net))}</p>
+      ${prevEnd ? `<p class="small">${deltaHtml(bs.net, prevEnd.net, true, 'end of ' + monthLabel(ms[ms.length - 2], 'short'))}</p>` : ''}
+      <div id="nwChart" class="chart"></div>
+    </section>
+    <section class="card">
+      <h2>What you have</h2>
+      <ul class="list bslist">${bs.rows.filter(r => r.side === 'a').map(line).join('')}
+        <li class="bstotal"><span>Total</span><b>${esc(fmt(bs.assets))}</b></li></ul>
+      <h2 style="margin-top:1.25rem">What you owe</h2>
+      <ul class="list bslist">${bs.rows.filter(r => r.side === 'l').map(line).join('') || '<li class="muted small">Nothing. Loans you take and debts you add show here.</li>'}
+        ${bs.debts ? `<li class="bstotal"><span>Total</span><b>${esc(fmt(-bs.debts))}</b></li>` : ''}</ul>
+      <div class="bsnet"><span>Net worth</span><b>${esc(fmt(bs.net))}</b></div>
+      <button style="width:100%;margin-top:.9rem" id="addItem">＋ Add investment or something else</button>
+    </section>
+    <section class="card plcard"><h2 style="padding:1rem 1rem 0">Month by month</h2><div class="plwrap" id="bswrap">${historyTable(ms)}</div></section>
+    <p class="hint">Month columns show the last day of each month (this month: today). <b>To keep it up to date</b>, import your Revolut statement as a <b>PDF</b> now and then: it brings your balance, your savings and their interest. Lightyear and Revolut Invest PDFs update your investments.</p>
+    <button class="primary" style="width:100%;margin:.25rem 0 1rem" data-action="import">Import statement (PDF or CSV)</button>` : `
+    <section class="card"><h2>Balance sheet</h2><p class="muted small">Import a Revolut statement to see what you have and what you owe. A <b>PDF</b> statement also brings your savings vaults.</p>
+    <button class="primary" style="width:100%" data-action="import">Import statement</button></section>`) + '<div id="loans"></div>';
+  wireActions(view);
+  renderLoansSection($('#loans'));
+  if (!ms.length) return;
+  netWorthChart($('#nwChart'), ms.slice(-6));
+  const w = $('#bswrap'); w.scrollLeft = w.scrollWidth;
+  $('#addItem').onclick = () => openItemForm(null);
+  view.querySelectorAll('[data-bs]').forEach(li => li.onclick = () => {
+    const k = li.dataset.bs, r = bs.rows.find(x => x.key === k);
+    if (k === 'savings') openSnapForm('savings', r);
+    else if (k === 'cash') openSnapForm('wallet', r);
+    else if (k === 'lent' || k === 'owe') $('#loans').scrollIntoView({ behavior: 'smooth' });
+    else if (k === 'bank') toast(r.asOf ? `Your Revolut balance after your last imported transaction (${esc(dayLabel(r.asOf))}). Import a newer statement to update it.` : 'Import a Revolut statement (PDF, or CSV from the Excel option) to see your balance.');
+    else if (k === 'invest') openItemForm(null, 'invest');
+    else if (r && r.item) openItemForm(r.item);
+  });
+}
+
+function historyTable(ms) {
+  const cols = ms.slice(-24), now = todayISO();
+  const sheets = cols.map(m => balanceSheet(m === now.slice(0, 7) ? now : monthEnd(m)));
+  const keys = [], label = {}, side = {};
+  sheets.forEach(s => s.rows.forEach(r => { if (!keys.includes(r.key)) { keys.push(r.key); label[r.key] = r.label; side[r.key] = r.side; } }));
+  const num = v => v == null || Math.round(v) === 0 ? '<span class="muted">–</span>' : Math.round(v).toLocaleString('hu-HU');
+  const row = (cls, lbl, vals) => `<tr class="${cls}"><th>${esc(lbl)}</th>${vals.map(v => `<td class="num${v != null && v < -0.5 ? ' negv' : ''}">${num(v)}</td>`).join('')}</tr>`;
+  const valsOf = k => sheets.map(s => { const r = s.rows.find(x => x.key === k); return r ? r.v : null; });
+  const body = [`<tr class="plhead"><th>What you have</th><td colspan="${cols.length}"></td></tr>`,
+    ...keys.filter(k => side[k] === 'a' && valsOf(k).some(v => v && Math.round(v))).map(k => row('pl-row', label[k], valsOf(k))),
+    row('pl-sum', 'Total', sheets.map(s => s.assets))];
+  const lk = keys.filter(k => side[k] === 'l' && valsOf(k).some(v => v && Math.round(v)));
+  if (lk.length) body.push(`<tr class="plhead"><th>What you owe</th><td colspan="${cols.length}"></td></tr>`, ...lk.map(k => row('pl-row', label[k], valsOf(k))), row('pl-sum', 'Total', sheets.map(s => s.debts)));
+  body.push(row('pl-result', 'Net worth', sheets.map(s => s.net)), row('pl-pct', 'Change', sheets.map((s, i) => i ? s.net - sheets[i - 1].net : null)));
+  return `<table class="pl"><thead><tr><th></th>${cols.map(m => `<th class="num">${esc(monthLabel(m, 'short'))}${m.slice(0, 4) !== now.slice(0, 4) ? ' ’' + m.slice(2, 4) : ''}${m === now.slice(0, 7) ? '*' : ''}</th>`).join('')}</tr></thead><tbody>${body.join('')}</tbody></table>`;
+}
+
+function netWorthChart(el, ms) {
+  const now = todayISO(), data = ms.map(m => ({ m, v: balanceSheet(m === now.slice(0, 7) ? now : monthEnd(m)).net }));
+  const W = el.clientWidth || 340, H = 150, mB = 24, mT = 18, n = data.length;
+  const lo = Math.min(0, ...data.map(x => x.v)), hi = Math.max(0, ...data.map(x => x.v)) || 1;
+  const y = v => mT + (H - mB - mT) * (hi - v) / (hi - lo || 1), gW = W / n, bW = Math.min(36, gW * 0.6);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Net worth at the end of each month">`;
+  svg += `<line x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="var(--axis)"/>`;
+  data.forEach((x, i) => {
+    const cx = gW * i + gW / 2, top = Math.min(y(x.v), y(0)), h = Math.max(1, Math.abs(y(x.v) - y(0))), last = i === n - 1;
+    svg += `<path d="${vbar(cx - bW / 2, top, bW, h)}" fill="${x.v < 0 ? 'var(--bad)' : 'var(--series-1)'}" opacity="${last ? 1 : 0.55}"><title>${esc(monthLabel(x.m))}: ${esc(fmt(x.v))}</title></path>`;
+    svg += `<text x="${cx}" y="${top - 4}" text-anchor="middle" class="tick">${esc(fmtCompact(x.v))}</text>`;
+    svg += `<text x="${cx}" y="${H - 6}" text-anchor="middle" class="${last ? '' : 'muted'}" ${last ? 'font-weight="700"' : ''}>${esc(monthLabel(x.m, 'short'))}</text>`;
+  });
+  el.innerHTML = svg + '</svg>';
+}
+
+/* ---------- Forms ---------- */
+const amountInput = (id, cur, v) => `<label class="amountbox"><span>${cur === 'HUF' ? 'Amount' : 'Value'}</span><input id="${id}" type="text" inputmode="${cur === BASE ? 'numeric' : 'decimal'}" autocomplete="off" placeholder="0" value="${v == null ? '' : esc(cur === BASE ? Math.round(v).toLocaleString('hu-HU') : String(v).replace('.', ','))}"><span>${cur === BASE ? 'Ft' : esc(cur)}</span></label>`;
+const readAmount = (el, cur) => cur === BASE ? Number(el.value.replace(/[^\d-]/g, '')) : Number(el.value.replace(/[\s ]/g, '').replace(',', '.'));
+function wireAmount(el, cur) { if (cur === BASE) { el.oninput = () => { el.value = el.value.replace(/[^\d]/g, '').replace(/\B(?=(\d{3})+(?!\d))/g, ' '); }; el.oninput(); } }
+
+// Savings total or wallet count on a day.
+function openSnapForm(kind, r) {
+  const sav = kind === 'savings', list = sav ? state.savings : state.wallet;
+  const hist = list.filter(s => !sav || s.cur === BASE).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8);
+  const s = sheet.show(`
+    <h2>${sav ? 'Savings vaults' : 'Count your wallet'}</h2>
+    <p class="muted small">${sav ? 'The total in all your Revolut savings vaults on the day below. Importing a Revolut PDF statement fills this in for you.' : 'How much cash do you have right now? From then on the app adds your withdrawals and takes off the cash you spend, so recount now and then.'}</p>
+    ${amountInput('sAmount', BASE, r && r.v != null && !r.est ? r.v : null)}
+    <label class="small">Date<input type="date" id="sDate" class="field" value="${esc(todayISO())}"></label>
+    ${hist.length ? `<details style="margin-top:.75rem"><summary class="small">Earlier ${sav ? 'balances' : 'counts'}</summary><ul class="list">${hist.map(h => `<li class="small"><span>${esc(dayLabel(h.date))}${h.src === 'pdf' ? ' · statement' : ''}</span><span>${esc(fmt(h.amount))} <button class="btnlink danger" data-delsnap="${esc(h.date)}">remove</button></span></li>`).join('')}</ul></details>` : ''}
+    <div class="row2 sticky-actions"><button id="sCancel">Cancel</button><button class="primary" id="sSave">Save</button></div>`);
+  const a = $('#sAmount'); a.focus(); wireAmount(a, BASE);
+  $('#sCancel').onclick = () => sheet.hide();
+  s.querySelectorAll('[data-delsnap]').forEach(b => b.onclick = () => {
+    const d = b.dataset.delsnap;
+    if (sav) state.savings = state.savings.filter(x => !(x.date === d && x.cur === BASE)); else state.wallet = state.wallet.filter(x => x.date !== d);
+    save(); sheet.hide(); render();
+  });
+  $('#sSave').onclick = () => {
+    const v = readAmount(a, BASE), date = $('#sDate').value;
+    if (!(v >= 0) || a.value.trim() === '') { toast('Enter the amount.', true); a.focus(); return; }
+    if (!date) { toast('Pick a date.', true); return; }
+    if (sav) { state.savings = state.savings.filter(x => !(x.date === date && x.cur === BASE)); state.savings.push({ date, cur: BASE, amount: v, src: 'manual' }); }
+    else { state.wallet = state.wallet.filter(x => x.date !== date); state.wallet.push({ date, amount: v }); }
+    save(); sheet.hide(); render();
+    toast(sav ? `Savings: ${esc(fmt(v))} on ${esc(dayText(date))}.` : `Wallet: ${esc(fmt(v))}. Cash you spend from now on comes off it.`);
+  };
+}
+
+// Add or update an investment, something you own (car, deposit…) or something you owe (credit card, student loan…).
+function openItemForm(it, type) {
+  const editing = !!it;
+  let cur = editing ? it.cur : BASE, typ = editing ? it.type : (type || 'invest');
+  const last = editing ? [...it.snaps].sort((a, b) => a.date.localeCompare(b.date)).pop() : null;
+  const s = sheet.show(`
+    <h2>${editing ? esc(it.name) : 'Add to your balance sheet'}</h2>
+    ${editing ? '' : `<div class="seg" id="iType">${Object.entries(ITEM_TYPES).map(([k, l]) => `<button type="button" data-type="${k}" class="${k === typ ? 'on' : ''}">${esc(l.replace('Something you ', 'I '))}</button>`).join('')}</div>
+    <input type="text" id="iName" class="field" placeholder="Name, e.g. Lightyear" autocomplete="off" style="margin-top:.6rem">`}
+    <p class="muted small" id="iHelp"></p>
+    <div id="iAmtBox">${amountInput('iAmount', cur, null)}</div>
+    <div class="row2 small">
+      <label>${editing ? 'Value on' : 'As of'}<input type="date" id="iDate" class="field" value="${esc(todayISO())}"></label>
+      <label>Currency<select id="iCur" class="field">${['HUF', 'EUR', 'USD', 'GBP'].map(c => `<option ${c === cur ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+    </div>
+    ${editing ? `<details style="margin-top:.75rem"><summary class="small">Earlier values</summary><ul class="list">${[...it.snaps].sort((a, b) => b.date.localeCompare(a.date)).map(h => `<li class="small"><span>${esc(dayLabel(h.date))}${h.src === 'pdf' ? ' · statement' : ''}</span><span>${esc(fmt(h.amount, it.cur))} <button class="btnlink danger" data-delsnap="${esc(h.date)}">remove</button></span></li>`).join('')}</ul></details>
+      <button class="linkbtn danger" id="iDelete">Remove ${esc(it.name)}</button>` : ''}
+    <div class="row2 sticky-actions"><button id="iCancel">Cancel</button><button class="primary" id="iSave">${editing ? 'Save new value' : 'Add'}</button></div>`);
+  const help = () => {
+    $('#iHelp').textContent = typ === 'invest' ? (editing ? `Last value ${last ? fmt(last.amount, it.cur) + ' on ' + dayLabel(last.date) : 'not set'}. Money you put in after that is added until you enter a new value (or import a statement).` : 'Its current value. Money you put in later (category Investments) is added until you update it. Lightyear and Revolut Invest PDFs add themselves when you import them.')
+      : typ === 'asset' ? 'Something you own with a money value, e.g. a deposit or a car. Update it when it changes.' : 'Something you owe, e.g. a credit card balance or student loan. Update it when it changes.';
+  };
+  help();
+  const amt = () => $('#iAmount');
+  wireAmount(amt(), cur);
+  if (!editing) {
+    s.querySelectorAll('[data-type]').forEach(b => b.onclick = () => { typ = b.dataset.type; s.querySelectorAll('[data-type]').forEach(x => x.classList.toggle('on', x === b)); help(); });
+    $('#iName').focus();
+  } else amt().focus();
+  $('#iCur').onchange = () => { const keep = amt().value; cur = $('#iCur').value; $('#iAmtBox').innerHTML = amountInput('iAmount', cur, null); amt().value = keep; wireAmount(amt(), cur); };
+  $('#iCancel').onclick = () => sheet.hide();
+  if (editing) {
+    $('#iDelete').onclick = () => { if (!confirm(`Remove ${it.name} and its values?`)) return; state.items = state.items.filter(x => x !== it); save(); sheet.hide(); render(); };
+    s.querySelectorAll('[data-delsnap]').forEach(b => b.onclick = () => { it.snaps = it.snaps.filter(x => x.date !== b.dataset.delsnap); save(); sheet.hide(); render(); });
+  }
+  $('#iSave').onclick = () => {
+    const name = editing ? it.name : $('#iName').value.trim(), v = readAmount(amt(), cur), date = $('#iDate').value;
+    if (!name) { toast('Give it a name.', true); $('#iName').focus(); return; }
+    if (!(v >= 0) || amt().value.trim() === '') { toast('Enter the value.', true); amt().focus(); return; }
+    if (!date) { toast('Pick a date.', true); return; }
+    const x = editing ? it : { id: newItemId(), name, type: typ, cur, snaps: [] };
+    if (editing && cur !== it.cur) { it.cur = cur; it.snaps = []; }
+    x.snaps = x.snaps.filter(q => q.date !== date); x.snaps.push({ date, amount: v });
+    if (!editing) state.items.push(x);
+    save(); sheet.hide(); render(); ensureRates();
+    toast(`${esc(name)}: ${esc(fmt(v, cur))} on ${esc(dayText(date))}.`);
+  };
+}
+
+/* ---------- From PDF statements ---------- */
+// Applies what a bank statement says besides its transactions. Returns a short summary for the import message.
+function applyBankPdf(res) {
+  const out = [];
+  for (const b of res.balances) {
+    const date = b.kind === 'open' ? shiftDay(b.date, -1) : b.date; // opening = end of the day before
+    if (!date) continue;
+    const list = b.acct === 'savings' ? state.savings : (state.bankSnaps || (state.bankSnaps = []));
+    const i = list.findIndex(s => s.date === date && s.cur === b.cur);
+    if (i >= 0) list.splice(i, 1);
+    list.push({ date, cur: b.cur, amount: b.amount, src: 'pdf' });
+    if (b.acct === 'savings' && b.kind === 'close' && b.cur === BASE) out.push(`savings ${fmt(b.amount)}`);
+  }
+  // Interest: one entry per vault and month, adding up the days.
+  let interest = 0;
+  for (const x of res.interest) {
+    const id = `int|${x.cur}|${x.vault}|${x.date.slice(0, 7)}`;
+    let t = state.txs.find(q => q.id === id);
+    if (!t) { t = { id, desc: `Interest: ${x.vault}`, currency: x.cur, type: 'INTEREST', acct: 'savings', src: 'pdf', days: {}, amount: 0, date: x.date }; state.txs.push(t); }
+    if (t.days[x.date] == null) interest += x.amount;
+    t.days[x.date] = x.amount;
+    t.amount = round2(Object.values(t.days).reduce((a, v) => a + v, 0));
+    t.date = Object.keys(t.days).sort().pop();
+  }
+  if (interest) out.push(`${fmt(interest)} interest`);
+  // Transfers to and from the vaults are savings, not spending or income.
+  for (const v of new Set(res.interest.map(x => x.vault))) {
+    const kw = v.toLowerCase();
+    if (!state.rules.some(r => r.kw === kw)) state.rules.unshift({ kw, cat: SAVINGS });
+  }
+  if (res.owner && !state.owner) state.owner = res.owner;
+  return out;
+}
+function applyInvestPdf(res) {
+  const out = [];
+  for (const v of res.values) {
+    let it = state.items.find(i => i.type === 'invest' && i.name === v.name && i.cur === v.cur);
+    if (!it) { it = { id: newItemId(), name: v.name, type: 'invest', cur: v.cur, snaps: [] }; state.items.push(it); }
+    it.snaps = it.snaps.filter(s => s.date !== v.date);
+    it.snaps.push({ date: v.date, amount: v.amount, src: 'pdf' });
+    out.push(`${v.name} ${fmt(v.amount, v.cur)} on ${dayText(v.date)}`);
+  }
+  return out;
+}

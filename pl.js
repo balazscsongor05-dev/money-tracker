@@ -31,6 +31,7 @@ function plData(year) {
   rows.push({ kind: 'result', label: 'Result (kept)', values: cols.map(c => c.s.net) });
   const below = [
     ['Into investments', cols.map(c => c.s.inv)],
+    ['Into savings (net)', cols.map(c => c.s.txs.reduce((a, t) => !t.loan && t.acct !== 'savings' && catOf(t) === SAVINGS ? a - (hufOf(t) || 0) : a, 0))],
     ['Lent to others', cols.map(c => c.lm.lentOut)], ['Paid back to you', cols.map(c => c.lm.lentBack)],
     ['Borrowed', cols.map(c => c.lm.borrowedIn)], ['You paid back', cols.map(c => c.lm.borrowedBack)],
   ].filter(([, v]) => v.some(x => Math.round(x) !== 0));

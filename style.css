@@ -219,3 +219,16 @@ table.pl { margin: 0; font-size: .82rem; border-collapse: separate; border-spaci
 .pl td.tap:active { background: var(--hover); }
 .pl td:nth-last-child(2), .pl thead th:nth-last-child(2) { border-left: 1px solid var(--border); font-weight: 650; }
 .pl tr.plhead th { white-space: normal; }
+
+/* Balance sheet */
+.networth .big { font-size: 2rem; font-weight: 750; margin: .1rem 0 .2rem; letter-spacing: -.01em; }
+.networth p { margin: 0; }
+.networth .chart { margin-top: .75rem; }
+.bslist li { display: flex; justify-content: space-between; align-items: center; gap: .75rem; }
+.bsrow { cursor: pointer; }
+.bsrow:active { background: var(--hover); }
+.bslabel { display: flex; flex-direction: column; min-width: 0; }
+.bslabel small { font-size: .78rem; margin-top: .1rem; }
+.bslist b { white-space: nowrap; }
+.bstotal { font-weight: 650; }
+.bsnet { display: flex; justify-content: space-between; margin-top: .9rem; padding-top: .75rem; border-top: 2px solid var(--axis); font-weight: 750; font-size: 1.1rem; }
