@@ -134,9 +134,6 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 #toast.error { background: var(--bad); color: #fff; }
 
 /* Lidl receipts */
-.searchrow { display: flex; gap: .5rem; }
-.searchrow input { flex: 1; }
-.searchrow button { white-space: nowrap; padding: .6rem .8rem; }
 input.field { font: inherit; font-size: 16px; width: 100%; padding: .55rem .7rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); margin-top: .2rem; }
 label { color: var(--muted); }
 .rbtn { font-size: .8rem; padding: .15rem .55rem; border-radius: 999px; border: 1px solid var(--border); background: none; }
@@ -166,3 +163,19 @@ body.noscroll { overflow: hidden; }
 .rpicbox { margin: 0 0 .5rem; }
 .rpic { display: block; width: 100%; max-width: 420px; margin: .5rem auto 0; border-radius: 8px; border: 1px solid var(--border); }
 button.suggest { width: 100%; font-size: .9rem; text-align: left; margin-bottom: .5rem; border-color: var(--series-1); color: var(--series-1); }
+
+/* Cash expenses */
+.addrow { margin-bottom: .6rem; }
+.addrow button { padding: .6rem .5rem; font-size: 15px; }
+.amountbox { display: flex; align-items: center; gap: .5rem; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: .5rem .9rem; margin-bottom: .75rem; }
+.amountbox span { color: var(--muted); font-size: .9rem; }
+.amountbox input { flex: 1; min-width: 0; border: none; background: none; color: var(--text); font: inherit; font-size: 2rem; font-weight: 650; text-align: right; font-variant-numeric: tabular-nums; outline: none; }
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .75rem; }
+.chipbtn { font-size: .85rem; padding: .35rem .75rem; border-radius: 999px; }
+.chipbtn.on { background: var(--series-1); color: #fff; border-color: transparent; }
+.editlink { display: block; border: none; background: none; padding: 0; text-align: left; color: var(--text); font-size: inherit; }
+.cashpay { display: flex; align-items: center; gap: .5rem; color: var(--text); font-size: .9rem; margin: 0 0 .6rem; }
+.cashpay input { width: 20px; height: 20px; accent-color: var(--series-1); }
+.cashstats { margin-top: 0; padding-top: 0; border-top: none; }
+.meter { height: 8px; border-radius: 4px; background: var(--hover); overflow: hidden; margin-top: .75rem; }
+.meter span { display: block; height: 100%; background: var(--series-1); border-radius: 4px; }

@@ -1,6 +1,6 @@
 // Offline support: network first (so updates arrive), cached copy when offline.
 // The receipt reader in ocr/ is cached the first time it's used (not on install: it's ~7 MB).
-const CACHE = 'money-v3';
+const CACHE = 'money-v4';
 const FILES = ['./', './index.html', './style.css', './receipt.js', './app.js', './manifest.webmanifest',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 

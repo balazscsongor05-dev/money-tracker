@@ -1,8 +1,9 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.2';
+const APP_VERSION = '1.3';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
+const CASH = 'Cash'; // category of ATM withdrawals
 
 // Kinds: expense = spending, income, invest = money put into (or taken out of) investments, ignore = own money moving.
 const KIND_LABEL = { expense: 'Spending', income: 'Income', invest: 'Investing', ignore: 'Not counted' };
@@ -312,7 +313,7 @@ function months() {
 // Totals in HUF. Net = income − spending; money moved into investments is part of what you kept (shown as `inv`).
 function monthStats(m) {
   const txs = state.txs.filter(t => t.date.startsWith(m));
-  let inc = 0, sp = 0, inv = 0, unconv = 0; const byCat = {}, counts = {};
+  let inc = 0, sp = 0, inv = 0, unconv = 0, withdrawn = 0, itemised = 0; const byCat = {}, counts = {};
   for (const t of txs) {
     const c = catOf(t), k = kindOf(c);
     if (k === 'ignore' || !k) continue;
@@ -320,9 +321,18 @@ function monthStats(m) {
     if (v == null) { unconv++; continue; }
     if (k === 'income') inc += v;
     else if (k === 'invest') inv -= v;
-    else { sp -= v; byCat[c] = (byCat[c] || 0) - v; counts[c] = (counts[c] || 0) + 1; }
+    else {
+      sp -= v; byCat[c] = (byCat[c] || 0) - v; counts[c] = (counts[c] || 0) + 1;
+      if (t.manual && t.pay === 'cash') itemised -= v;
+      else if (c === CASH && !t.manual) withdrawn -= v;
+    }
   }
-  return { txs, inc: round2(inc), sp: round2(sp), inv: round2(inv), net: round2(inc - sp), byCat, counts, unconv, has: txs.length > 0 };
+  // Cash expenses entered by hand say what withdrawn cash went on, so they replace that much of "Cash"
+  // instead of being counted twice. Cash spent beyond this month's withdrawals counts in full.
+  const covered = Math.max(0, Math.min(withdrawn, itemised));
+  if (covered) { sp -= covered; byCat[CASH] -= covered; if (byCat[CASH] <= 0.5) delete byCat[CASH]; }
+  const cash = { withdrawn: round2(withdrawn), itemised: round2(itemised), rest: round2(withdrawn - covered) };
+  return { txs, inc: round2(inc), sp: round2(sp), inv: round2(inv), net: round2(inc - sp), byCat, counts, unconv, cash, has: txs.length > 0 };
 }
 
 /* ---------- Chart geometry ---------- */
@@ -349,10 +359,11 @@ function categoryChart(el, s) {
   let svg = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Spending by category">`;
   data.forEach(([c, v], i) => {
     const y = i * rowH, w = Math.max(2, (v / max) * plotW);
-    svg += `<text x="${labelW - 8}" y="${y + rowH / 2 + 4}" text-anchor="end">${esc(c.length > 18 ? c.slice(0, 17) + '…' : c)}</text>`;
+    const lbl = c === CASH && s.cash.itemised > 0 ? 'Cash, not itemised' : c;
+    svg += `<text x="${labelW - 8}" y="${y + rowH / 2 + 4}" text-anchor="end">${esc(lbl.length > 18 ? lbl.slice(0, 17) + '…' : lbl)}</text>`;
     svg += `<path d="${hbar(labelW, y + (rowH - barH) / 2, w, barH)}" fill="var(--series-1)"/>`;
     svg += `<text x="${labelW + w + 6}" y="${y + rowH / 2 + 4}" class="tick">${esc(fmt(v))}</text>`;
-    svg += `<rect class="hit" data-i="${i}" x="0" y="${y}" width="${W}" height="${rowH}" rx="8"><title>${esc(c)}: ${esc(fmt(v))}, ${pct(v / s.sp)} of spending, ${s.counts[c]} transactions</title></rect>`;
+    svg += `<rect class="hit" data-i="${i}" x="0" y="${y}" width="${W}" height="${rowH}" rx="8"><title>${esc(lbl)}: ${esc(fmt(v))}, ${pct(v / s.sp)} of spending</title></rect>`;
   });
   el.innerHTML = svg + '</svg>';
   el.querySelectorAll('[data-i]').forEach(r => r.addEventListener('click', () => {
@@ -432,6 +443,7 @@ function emptyState() {
     <p>Import a statement from your Revolut account to see where your money goes. Everything stays on this phone.</p>
     <div class="stack">
       <button class="primary" data-action="import">Import Revolut statement</button>
+      <button data-action="expense">💵 Add a cash expense</button>
       <button data-action="demo">Try it with demo data</button>
     </div>
     <p class="hint">Not sure how to export it? See the steps in Settings.</p>
@@ -476,6 +488,7 @@ function renderOverview(view) {
       <div class="tile"><div class="label">Savings rate</div><div class="value">${rate != null ? pct(rate) : '–'}</div>${rate != null ? deltaHtml(rate, prate, true, prevLabel, true) : '<div class="delta">No income</div>'}</div>
     </div>
     <section class="card"><h2>Spending by category</h2><div class="chart" id="catChart"></div><p class="hint">Tap a category to see its transactions.</p></section>
+    ${s.cash.withdrawn > 0 || s.cash.itemised > 0 ? cashCardHtml(s.cash) : ''}
     <section class="card" id="groceries"></section>
     <section class="card">
       <h2>Income vs spending</h2>
@@ -552,7 +565,8 @@ function renderTransactions(view) {
   if (!state.txs.length && !state.receipts.length) { view.innerHTML = emptyState(); wireActions(view); return; }
   view.innerHTML = `
     ${ui.catFilter ? `<span class="chip">${esc(ui.catFilter)}<button id="clearCat" aria-label="Show all categories">✕</button></span>` : ''}
-    <div class="searchrow"><input type="search" id="search" placeholder="Search this month" value="${esc(ui.search)}"><button data-action="receipt" aria-label="Add Lidl receipt">🧾 Add</button></div>
+    <div class="row2 addrow"><button data-action="expense">💵 Cash expense</button><button data-action="receipt">🧾 Lidl receipt</button></div>
+    <input type="search" id="search" placeholder="Search this month" value="${esc(ui.search)}">
     <div class="card" style="margin-top:.75rem;padding-top:.2rem" id="txList"></div>`;
   if ($('#clearCat')) $('#clearCat').onclick = () => { ui.catFilter = null; render(); };
   $('#search').oninput = e => { ui.search = e.target.value; renderTxList(); };
@@ -562,7 +576,7 @@ function renderTransactions(view) {
 // Items of a receipt, with a product picker per item (changing one is remembered for that item name).
 function receiptItemsHtml(r) {
   return `<div class="receipt" data-rid="${esc(r.id)}">
-    <div class="rhead">🧾 ${esc(r.store || 'Lidl')} · ${r.items.length} items</div>
+    <div class="rhead">🧾 ${esc(r.store || 'Lidl')} · ${r.items.length} item${r.items.length === 1 ? "" : "s"}</div>
     <ul class="list ritems">${r.items.map((it, i) => `<li><div><div class="desc">${esc(it.name)}</div><div class="meta">${productSelect(it.product, `data-item="${i}" aria-label="Product"`)}${it.qty !== 1 || it.unit === 'kg' ? `<span>${esc(String(it.qty).replace('.', ','))} ${esc(it.unit)}</span>` : ''}${it.discount ? `<span class="pos">${esc(fmt(it.discount))} discount</span>` : ''}</div></div><span class="amt">${esc(fmt(itemCost(it)))}</span></li>`).join('')}</ul>
     <button class="linkbtn danger" data-delreceipt="${esc(r.id)}">Delete this receipt</button>
   </div>`;
@@ -584,12 +598,13 @@ function renderTxList() {
   for (const { t, r, date } of rows) {
     if (date !== lastDate) { if (lastDate) html += '</ul>'; html += `<div class="daterow">${esc(dayLabel(date, true))}</div><ul class="list">`; lastDate = date; }
     const open = r && (ui.openReceipt === r.id || itemHit(r));
-    const rBtn = r ? `<button class="rbtn" data-toggle="${esc(r.id)}" aria-expanded="${open}">🧾 ${r.items.length} items</button>` : '';
+    const rBtn = r ? `<button class="rbtn" data-toggle="${esc(r.id)}" aria-expanded="${open}">🧾 ${r.items.length} item${r.items.length === 1 ? "" : "s"}</button>` : '';
     if (!t) {
-      html += `<li class="rrow"><div><div class="desc">Lidl receipt</div><div class="meta">${rBtn}<span>Revolut payment not imported yet</span></div></div><span class="amt muted">${esc(fmt(-r.total))}</span></li>`;
+      html += `<li class="rrow"><div><div class="desc">Lidl receipt</div><div class="meta">${rBtn}<span>Revolut payment not imported yet</span><button class="rbtn" data-cashreceipt="${esc(r.id)}">💵 Paid in cash</button></div></div><span class="amt muted">${esc(fmt(-r.total))}</span></li>`;
     } else {
       const c = catOf(t), foreign = t.currency !== BASE, huf = hufOf(t);
-      html += `<li class="${kindOf(c) === 'ignore' ? 'ignored' : ''}"><div><div class="desc">${esc(t.desc)}</div><div class="meta">${catSelect(c, `data-id="${esc(t.id)}" aria-label="Category"`)}${rBtn}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}</div></div>
+      const mark = t.manual ? `<span>${t.pay === 'cash' ? '💵 cash' : 'paid another way'}</span>` : '';
+      html += `<li class="${kindOf(c) === 'ignore' ? 'ignored' : ''}"><div>${t.manual ? `<button class="desc editlink" data-edit="${esc(t.id)}">${esc(t.desc)} <span class="muted">✎</span></button>` : `<div class="desc">${esc(t.desc)}</div>`}<div class="meta">${catSelect(c, `data-id="${esc(t.id)}" aria-label="Category"`)}${mark}${rBtn}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}</div></div>
         <span class="amt ${t.amount > 0 ? 'pos' : ''}">${t.amount > 0 ? '+' : ''}${esc(fmt(t.amount, t.currency))}</span></li>`;
     }
     if (open) html += `<li class="rdetail">${receiptItemsHtml(r)}</li>`;
@@ -603,8 +618,13 @@ function renderTxList() {
   $('#txList').querySelectorAll('[data-toggle]').forEach(b => b.onclick = () => {
     ui.openReceipt = ui.openReceipt === b.dataset.toggle ? null : b.dataset.toggle; renderTxList();
   });
+  $('#txList').querySelectorAll('[data-edit]').forEach(b => b.onclick = () => openExpenseForm(state.txs.find(t => t.id === b.dataset.edit)));
+  $('#txList').querySelectorAll('[data-cashreceipt]').forEach(b => b.onclick = () => {
+    const r = state.receipts.find(x => x.id === b.dataset.cashreceipt); if (!r) return;
+    payReceiptInCash(r); save(); render(); toast(`Added as a cash expense of ${esc(fmt(r.total))} in Groceries.`);
+  });
   $('#txList').querySelectorAll('[data-delreceipt]').forEach(b => b.onclick = () => {
-    if (!confirm('Delete this receipt? The Revolut payment stays.')) return;
+    if (!confirm('Delete this receipt? The payment itself stays.')) return;
     state.receipts = state.receipts.filter(r => r.id !== b.dataset.delreceipt); save(); renderTxList(); toast('Receipt deleted.');
   });
   $('#txList').querySelectorAll('.receipt select[data-item]').forEach(sel => sel.addEventListener('change', () => {
@@ -615,6 +635,7 @@ function renderTxList() {
   }));
   $('#txList').querySelectorAll('select[data-id]').forEach(sel => sel.addEventListener('change', () => {
     const t = state.txs.find(x => x.id === sel.dataset.id); if (!t) return;
+    if (t.manual) { t.cat = sel.value; save(); renderTxList(); return; } // own entries: no rule needed
     const same = state.txs.filter(x => x.desc.toLowerCase() === t.desc.toLowerCase());
     if (confirm(`Always put "${t.desc}" in ${sel.value}?\n\nOK: this one${same.length > 1 ? ` and the other ${same.length - 1}` : ''}, plus future imports.\nCancel: only this transaction.`)) {
       state.rules = state.rules.filter(r => r.kw !== t.desc.toLowerCase());
@@ -709,10 +730,82 @@ function renderSettings(view) {
 function wireActions(root) {
   root.querySelectorAll('[data-action=import]').forEach(b => b.onclick = () => $('#file').click());
   root.querySelectorAll('[data-action=receipt]').forEach(b => b.onclick = () => $('#receiptFile').click());
+  root.querySelectorAll('[data-action=expense]').forEach(b => b.onclick = () => openExpenseForm());
   root.querySelectorAll('[data-action=demo]').forEach(b => b.onclick = () => {
     if (state.txs.length && !confirm('Add demo transactions to your data? You can delete everything later in Settings.')) return;
     loadDemo();
   });
+}
+
+/* ---------- Expenses entered by hand (cash, or paid some other way) ---------- */
+const newManualId = () => 'm|' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+function cashCardHtml(c) {
+  const share = c.withdrawn > 0 ? Math.min(1, c.itemised / c.withdrawn) : 1;
+  return `<section class="card"><h2>Cash</h2>
+    <div class="detail cashstats"><div><span class="muted">Withdrawn</span><b>${esc(fmt(c.withdrawn))}</b></div><div><span class="muted">Itemised</span><b>${esc(fmt(c.itemised))}</b></div><div><span class="muted">Not itemised</span><b>${esc(fmt(c.rest))}</b></div></div>
+    ${c.withdrawn > 0 ? `<div class="meter" role="img" aria-label="${pct(share)} of withdrawn cash itemised"><span style="width:${(share * 100).toFixed(1)}%"></span></div>` : ''}
+    <p class="hint">${c.withdrawn > 0 ? 'Cash you itemise moves from "Cash" into its real category, so nothing is counted twice.' : 'Cash spending you entered this month, beyond ATM withdrawals.'}</p>
+    <button style="width:100%;margin-top:.75rem" data-action="expense">💵 Add cash expense</button></section>`;
+}
+
+// Categories for the form: spending ones you use most first ("Cash" itself makes no sense here).
+function expenseCategories() {
+  const use = {};
+  state.txs.forEach(t => { if (t.manual) use[t.cat] = (use[t.cat] || 0) + 1; });
+  const cats = state.categories.filter(c => c.kind === 'expense' && c.name !== CASH).map(c => c.name);
+  return cats.map((c, i) => [c, i]).sort((a, b) => (use[b[0]] || 0) - (use[a[0]] || 0) || a[1] - b[1]).map(x => x[0]);
+}
+
+function openExpenseForm(t) {
+  const editing = !!t, cats = expenseCategories();
+  let cat = editing ? t.cat : cats[0], pay = editing ? t.pay : 'cash';
+  const s = sheet.show(`
+    <h2>${editing ? 'Edit expense' : 'Add cash expense'}</h2>
+    <label class="amountbox"><span>Amount</span><input id="eAmount" type="text" inputmode="numeric" autocomplete="off" placeholder="0" value="${editing ? -t.amount : ''}"><span>Ft</span></label>
+    <div class="chips" id="eCats">${cats.map(c => `<button type="button" class="chipbtn${c === cat ? ' on' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+    <input type="text" id="eNote" class="field" placeholder="Note (optional), e.g. piac" value="${editing && t.desc !== t.cat ? esc(t.desc) : ''}" autocomplete="off">
+    <div class="row2 small" style="margin-top:.6rem">
+      <label>Date<input type="date" id="eDate" class="field" value="${esc(editing ? t.date : todayISO())}"></label>
+      <label>Paid with<select id="ePay" class="field"><option value="cash" ${pay === 'cash' ? 'selected' : ''}>💵 Cash</option><option value="other" ${pay === 'other' ? 'selected' : ''}>Another way</option></select></label>
+    </div>
+    <p class="hint" id="ePayHint"></p>
+    ${editing ? '<button class="linkbtn danger" id="eDelete">Delete this expense</button>' : ''}
+    <div class="row2 sticky-actions"><button id="eCancel">Cancel</button><button class="primary" id="eSave">Save</button></div>`);
+  const amount = $('#eAmount');
+  amount.focus(); // opens the number keypad straight away (we're still inside the tap)
+  amount.oninput = () => { amount.value = amount.value.replace(/[^\d]/g, '').replace(/\B(?=(\d{3})+(?!\d))/g, ' '); };
+  amount.oninput();
+  const payHint = () => { $('#ePayHint').textContent = $('#ePay').value === 'cash' ? 'Comes out of the cash you withdrew, so it isn\'t counted twice.' : 'For money that never shows in Revolut, e.g. a friend paid and you paid them back in cash. Counted in full.'; };
+  payHint(); $('#ePay').onchange = payHint;
+  s.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => {
+    cat = b.dataset.cat; s.querySelectorAll('[data-cat]').forEach(x => x.classList.toggle('on', x === b));
+  });
+  $('#eCancel').onclick = () => sheet.hide();
+  if (editing) $('#eDelete').onclick = () => {
+    if (!confirm(`Delete "${t.desc}"?`)) return;
+    state.txs = state.txs.filter(x => x.id !== t.id); linkReceipts(); save(); sheet.hide(); render(); toast('Expense deleted.');
+  };
+  $('#eSave').onclick = () => {
+    const v = Number(amount.value.replace(/\D/g, '')), date = $('#eDate').value, note = $('#eNote').value.trim();
+    if (!(v > 0)) { toast('Enter the amount.', true); amount.focus(); return; }
+    if (!date) { toast('Pick a date.', true); return; }
+    const x = editing ? t : { id: newManualId(), type: 'MANUAL', manual: true, currency: BASE };
+    Object.assign(x, { date, amount: -v, cat, desc: note || cat, pay: $('#ePay').value });
+    if (!editing) state.txs.push(x);
+    state.txs.sort((a, b) => a.date.localeCompare(b.date));
+    ui.month = date.slice(0, 7);
+    save(); sheet.hide(); render();
+    toast(`${editing ? 'Saved' : 'Added'}: ${esc(fmt(v))} in ${esc(cat)}.`);
+  };
+}
+
+// A receipt with no Revolut payment that was paid in cash becomes a cash expense (and is linked to it).
+function payReceiptInCash(r) {
+  const t = { id: newManualId(), type: 'MANUAL', manual: true, currency: BASE, pay: 'cash', date: r.date, amount: -r.total,
+    desc: 'Lidl', cat: kindOf('Groceries') === 'expense' ? 'Groceries' : 'Other' };
+  state.txs.push(t); state.txs.sort((a, b) => a.date.localeCompare(b.date));
+  r.txId = t.id;
 }
 
 /* ---------- Lidl receipts: picture → text (on the phone) → items ---------- */
@@ -824,6 +917,7 @@ function reviewReceipt(p, of, pic) {
         <label>Total (Ft)<input type="number" inputmode="numeric" id="rTotal" class="field" value="${p.total ?? ''}"></label></div>
       <p class="muted small">${esc(p.store || '')}</p>
       <div id="rCheck"></div>
+      <label class="cashpay" id="rCashBox" hidden><input type="checkbox" id="rCash"> 💵 I paid this in cash</label>
       ${pic ? `<details class="rpicbox"><summary>Compare with the receipt picture</summary><img class="rpic" src="${pic}" alt="Receipt picture"></details>` : ''}
       <ul class="list ritems">${items.map((it, i) => `<li><div><div class="desc">${esc(it.name)}</div><div class="meta">${productSelect(it.product, `data-i="${i}" aria-label="Product"`)}${it.qty !== 1 || it.unit === 'kg' ? `<span>${esc(String(it.qty).replace('.', ','))} ${esc(it.unit)}</span>` : ''}${it.discounts ? `<label class="disc">discount <input class="price" type="number" inputmode="numeric" data-d="${i}" value="${it.discount}" aria-label="Discount on ${esc(it.name)}"></label>` : ''}</div></div>
         <input class="price" type="number" inputmode="numeric" data-i="${i}" value="${it.price}" aria-label="Price of ${esc(it.name)}"></li>`).join('')}</ul>
@@ -841,8 +935,9 @@ function reviewReceipt(p, of, pic) {
       }
       const pay = date && state.txs.find(x => hufOf(x) === -t && x.date >= shiftDay(date, -1) && x.date <= shiftDay(date, 3) && kwMatch(x.desc, 'lidl'));
       msgs.push(pay ? `<p class="check ok">✓ Matches your Revolut payment "${esc(pay.desc)}" on ${esc(dayLabel(pay.date))}.</p>`
-                    : `<p class="check muted">The Revolut payment for this receipt isn't imported yet. It will be linked automatically when you import a statement that includes this day.</p>`);
+                    : `<p class="check muted">The Revolut payment for this receipt isn't imported yet. It will be linked automatically when you import a statement that includes this day. Paid in cash? Tick the box below.</p>`);
       s.querySelector('#rCheck').innerHTML = msgs.join('');
+      s.querySelector('#rCashBox').hidden = !!pay;
       const sb = s.querySelector('#rSuggest');
       if (sb) sb.onclick = () => {
         const it = items[p.suggest.index]; it.discount += total() - items.reduce((a, x) => a + itemCost(x), 0);
@@ -861,9 +956,11 @@ function reviewReceipt(p, of, pic) {
       const id = `lidl|${date}|${t}|${items.length}`;
       if (state.receipts.some(r => r.id === id)) { toast('This receipt was already added.'); resolve(false); return; }
       items.filter(it => it.changed).forEach(it => setProduct(it.name, it.product));
-      state.receipts.push({ id, date, total: t, store: p.store || '', items: items.map(({ name, price, discount, qty, unit, product }) => ({ name, price, discount: discount || 0, qty, unit, product })) });
+      const rec = { id, date, total: t, store: p.store || '', items: items.map(({ name, price, discount, qty, unit, product }) => ({ name, price, discount: discount || 0, qty, unit, product })) };
+      state.receipts.push(rec);
       state.receipts.sort((a, b) => a.date.localeCompare(b.date));
       linkReceipts();
+      if (!rec.txId && $('#rCash').checked) payReceiptInCash(rec);
       resolve(true);
     };
   });
