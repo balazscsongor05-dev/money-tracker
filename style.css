@@ -179,3 +179,22 @@ button.suggest { width: 100%; font-size: .9rem; text-align: left; margin-bottom:
 .cashstats { margin-top: 0; padding-top: 0; border-top: none; }
 .meter { height: 8px; border-radius: 4px; background: var(--hover); overflow: hidden; margin-top: .75rem; }
 .meter span { display: block; height: 100%; background: var(--series-1); border-radius: 4px; }
+
+/* Loans */
+.loanrow { cursor: pointer; }
+.overdue { color: var(--bad); font-weight: 600; }
+.h2amt { float: right; font-variant-numeric: tabular-nums; }
+.amt .of { display: block; font-size: .75rem; color: var(--muted); font-weight: 400; text-align: right; }
+.suggest-row { display: block !important; }
+.suggest-row .row2 { margin-top: .5rem; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--hover); border-radius: 12px; padding: 3px; margin-bottom: .75rem; }
+.seg button { border: none; background: none; padding: .5rem; border-radius: 10px; }
+.seg button.on { background: var(--surface); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.small-chips { margin: .4rem 0 .6rem; }
+.small-chips .chipbtn { font-size: .8rem; padding: .25rem .6rem; }
+.btnlink { display: block; text-align: center; padding: .6rem; border: 1px solid var(--border); border-radius: 12px; color: var(--text); text-decoration: none; margin-top: .75rem; }
+.loanscard a { color: var(--series-1); }
+.loanscard a.btnlink { color: var(--text); }
+.history .amt.pos { color: var(--good); }
+/* While a form is open, messages appear at the top so they never cover its buttons */
+body.noscroll #toast { bottom: auto; top: calc(env(safe-area-inset-top) + .75rem); }

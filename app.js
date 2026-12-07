@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.3';
+const APP_VERSION = '1.4';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -66,11 +66,12 @@ const idb = (() => {
 })();
 
 function freshState() {
-  return { version: 3, txs: [], rules: DEFAULT_RULES.map(r => ({ ...r })), categories: DEFAULT_CATEGORIES.map(c => ({ ...c })), fx: {}, receipts: [], productRules: {} };
+  return { version: 3, txs: [], rules: DEFAULT_RULES.map(r => ({ ...r })), categories: DEFAULT_CATEGORIES.map(c => ({ ...c })), fx: {}, receipts: [], productRules: {}, loans: [] };
 }
 function migrate(s) {
   if (!s || !Array.isArray(s.txs)) return freshState();
   if (!Array.isArray(s.receipts)) s.receipts = [];
+  if (!Array.isArray(s.loans)) s.loans = [];
   if (!s.productRules || typeof s.productRules !== 'object') s.productRules = {};
   if (!Array.isArray(s.rules)) s.rules = DEFAULT_RULES.map(r => ({ ...r }));
   if (!Array.isArray(s.categories)) s.categories = DEFAULT_CATEGORIES.map(c => ({ ...c }));
@@ -114,6 +115,7 @@ function kwMatch(desc, kw) {
 }
 const kindOf = c => { const m = state.categories.find(x => x.name === c); return m ? m.kind : null; };
 function catOf(t) {
+  if (t.loan) return LOAN_CAT; // lent / borrowed / repaid: not spending or income
   if (t.cat && kindOf(t.cat)) return t.cat;
   if (t.type === 'EXCHANGE' && kindOf(IGN)) return IGN;
   for (const r of state.rules) if (kwMatch(t.desc, r.kw) && kindOf(r.cat)) return r.cat;
@@ -318,12 +320,13 @@ function cashAllocation() {
   if (cashMemo) return cashMemo;
   const wds = [], entries = [];
   for (const t of state.txs) {
-    const c = catOf(t);
-    if (kindOf(c) !== 'expense') continue;
     const v = hufOf(t);
-    if (v == null || v >= 0) continue;
-    if (t.manual) { if (t.pay === 'cash') entries.push({ t, amt: -v }); }
-    else if (c === CASH) wds.push({ t, left: -v });
+    if (v == null || !v) continue;
+    if (t.manual && t.pay === 'cash') {
+      // Cash lent / paid back to someone leaves the wallet; cash borrowed / repaid to you comes into it.
+      if (t.loan) { if (v < 0) entries.push({ t, amt: -v, loan: true }); else wds.push({ t, left: v, inflow: true }); }
+      else if (v < 0 && kindOf(catOf(t)) === 'expense') entries.push({ t, amt: -v });
+    } else if (!t.manual && v < 0 && catOf(t) === CASH && kindOf(CASH) === 'expense') wds.push({ t, left: -v });
   }
   wds.sort((a, b) => a.t.date.localeCompare(b.t.date));
   entries.sort((a, b) => a.t.date.localeCompare(b.t.date));
@@ -335,10 +338,11 @@ function cashAllocation() {
       if (w.left <= 0 || w.t.date > e.t.date) continue;
       const take = Math.min(need, w.left);
       w.left -= take; need -= take;
+      if (w.inflow) continue; // cash that came in from a loan was never counted as spending
       covered[w.t.id] = (covered[w.t.id] || 0) + take;
       if (w.t.date.slice(0, 7) !== e.t.date.slice(0, 7)) {
         spentLater[w.t.id] = (spentLater[w.t.id] || 0) + take;
-        fromEarlier[e.t.id] = (fromEarlier[e.t.id] || 0) + take;
+        if (!e.loan) fromEarlier[e.t.id] = (fromEarlier[e.t.id] || 0) + take;
       }
     }
   }
@@ -367,6 +371,9 @@ function monthStats(m) {
   // The part of this month's withdrawals that cash expenses (this month or later) account for is no longer
   // "Cash": those expenses count in their own categories, in the month they were spent.
   if (covered) { sp -= covered; byCat[CASH] -= covered; if (byCat[CASH] <= 0.5) delete byCat[CASH]; }
+  const fg = forgivenIn(m);
+  if (fg.sp) { sp += fg.sp; byCat.Other = (byCat.Other || 0) + fg.sp; }
+  inc += fg.inc;
   const cash = { withdrawn: round2(withdrawn), itemised: round2(itemised), rest: round2(withdrawn - covered),
     fromEarlier: round2(fromEarlier), spentLater: round2(spentLater) };
   return { txs, inc: round2(inc), sp: round2(sp), inv: round2(inv), net: round2(inc - sp), byCat, counts, unconv, cash, has: txs.length > 0 };
@@ -444,8 +451,8 @@ function trendChart(el, detailEl, tableEl) {
 }
 
 /* ---------- Views ---------- */
-const TABS = { overview: 'Overview', transactions: 'Transactions', investments: 'Investments', settings: 'Settings' };
-const currentTab = () => { const h = location.hash.slice(1); return TABS[h] ? h : 'overview'; };
+const TABS = { overview: 'Overview', transactions: 'Transactions', wealth: 'Wealth', settings: 'Settings' };
+const currentTab = () => { const h = location.hash.slice(1) === 'investments' ? 'wealth' : location.hash.slice(1); return TABS[h] ? h : 'overview'; };
 
 function render() {
   const tab = currentTab();
@@ -458,7 +465,7 @@ function render() {
   const view = $('#view');
   if (tab === 'overview') renderOverview(view);
   else if (tab === 'transactions') renderTransactions(view);
-  else if (tab === 'investments') renderInvestments(view);
+  else if (tab === 'wealth') renderWealth(view);
   else renderSettings(view);
 }
 
@@ -525,6 +532,7 @@ function renderOverview(view) {
       <div class="tile"><div class="label">Savings rate</div><div class="value">${rate != null ? pct(rate) : '–'}</div>${rate != null ? deltaHtml(rate, prate, true, prevLabel, true) : '<div class="delta">No income</div>'}</div>
     </div>
     <section class="card"><h2>Spending by category</h2><div class="chart" id="catChart"></div><p class="hint">Tap a category to see its transactions.</p></section>
+    ${loansCardHtml()}
     ${s.cash.withdrawn > 0 || s.cash.itemised > 0 ? cashCardHtml(s.cash) : ''}
     <section class="card" id="groceries"></section>
     <section class="card">
@@ -536,6 +544,7 @@ function renderOverview(view) {
     </section>
     <section class="card"><h2>Biggest expenses</h2>${top.length ? '<ul class="list">' + top.map(t => `<li><div><div class="desc">${esc(t.desc)}</div><div class="meta">${esc(dayLabel(t.date))} · ${esc(catOf(t))}${t.currency !== BASE ? ` · ${esc(fmt(-t.amount, t.currency))}` : ''}</div></div><span class="amt">${esc(fmt(-hufOf(t)))}</span></li>`).join('') + '</ul>' : '<p class="muted">None.</p>'}</section>`;
   categoryChart($('#catChart'), s);
+  wireLoanRows(view);
   renderGroceries($('#groceries'));
   trendChart($('#trendChart'), $('#trendDetail'), $('#trendTable'));
 }
@@ -593,9 +602,9 @@ function barChart(el, data, isSel, onTap, aria) {
   el.querySelectorAll('[data-i]').forEach(r => r.addEventListener('click', () => onTap(data[+r.dataset.i][0])));
 }
 
-function catSelect(value, attrs = '', cls = 'catsel') {
+function catSelect(value, attrs = '', cls = 'catsel', withLoan = false) {
   const grp = k => state.categories.filter(c => c.kind === k).map(c => `<option ${c.name === value ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
-  return `<select class="${cls}" ${attrs}>${Object.entries(KIND_LABEL).map(([k, label]) => `<optgroup label="${label}">${grp(k)}</optgroup>`).join('')}</select>`;
+  return `<select class="${cls}" ${attrs}>${Object.entries(KIND_LABEL).map(([k, label]) => `<optgroup label="${label}">${grp(k)}</optgroup>`).join('')}${withLoan ? '<optgroup label="Loans"><option value="__loan">🤝 Loan or repayment…</option></optgroup>' : ''}</select>`;
 }
 
 function renderTransactions(view) {
@@ -641,20 +650,24 @@ function renderTxList() {
     } else {
       const c = catOf(t), foreign = t.currency !== BASE, huf = hufOf(t);
       const mark = t.manual ? `<span>${t.pay === 'cash' ? '💵 cash' : 'paid another way'}</span>` : '';
-      html += `<li class="${kindOf(c) === 'ignore' ? 'ignored' : ''}"><div>${t.manual ? `<button class="desc editlink" data-edit="${esc(t.id)}">${esc(t.desc)} <span class="muted">✎</span></button>` : `<div class="desc">${esc(t.desc)}</div>`}<div class="meta">${catSelect(c, `data-id="${esc(t.id)}" aria-label="Category"`)}${mark}${rBtn}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}</div></div>
+      const ln = t.loan && loanById(t.loan);
+      const loanChip = ln ? `<button class="rbtn" data-openloan="${esc(ln.id)}">🤝 ${t.loanPay ? (isLent(ln) ? `${esc(ln.person)} paid back` : `paid back ${esc(ln.person)}`) : (isLent(ln) ? `lent to ${esc(ln.person)}` : `borrowed from ${esc(ln.person)}`)}</button>` : '';
+      html += `<li class="${kindOf(c) === 'ignore' || ln ? 'ignored' : ''}"><div>${t.manual && !ln ? `<button class="desc editlink" data-edit="${esc(t.id)}">${esc(t.desc)} <span class="muted">✎</span></button>` : `<div class="desc">${esc(t.desc)}</div>`}<div class="meta">${ln ? loanChip : catSelect(c, `data-id="${esc(t.id)}" aria-label="Category"`, 'catsel', true)}${mark}${rBtn}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}</div></div>
         <span class="amt ${t.amount > 0 ? 'pos' : ''}">${t.amount > 0 ? '+' : ''}${esc(fmt(t.amount, t.currency))}</span></li>`;
     }
     if (open) html += `<li class="rdetail">${receiptItemsHtml(r)}</li>`;
   }
   if (lastDate) html += '</ul>';
   const txRows = rows.filter(x => x.t);
-  const total = txRows.reduce((a, { t }) => a + (kindOf(catOf(t)) === 'ignore' ? 0 : (hufOf(t) || 0)), 0);
+  const counted = t => { const k = kindOf(catOf(t)); return k && k !== 'ignore'; };
+  const total = txRows.reduce((a, { t }) => a + (counted(t) ? (hufOf(t) || 0) : 0), 0);
   $('#txList').innerHTML = rows.length
     ? html + `<p class="hint">${txRows.length} transaction${txRows.length === 1 ? '' : 's'} · total ${esc(fmt(total))}</p>`
     : '<p class="muted" style="margin-top:.8rem">No matching transactions.</p>';
   $('#txList').querySelectorAll('[data-toggle]').forEach(b => b.onclick = () => {
     ui.openReceipt = ui.openReceipt === b.dataset.toggle ? null : b.dataset.toggle; renderTxList();
   });
+  $('#txList').querySelectorAll('[data-openloan]').forEach(b => b.onclick = () => openLoanDetail(loanById(b.dataset.openloan)));
   $('#txList').querySelectorAll('[data-edit]').forEach(b => b.onclick = () => openExpenseForm(state.txs.find(t => t.id === b.dataset.edit)));
   $('#txList').querySelectorAll('[data-cashreceipt]').forEach(b => b.onclick = () => {
     const r = state.receipts.find(x => x.id === b.dataset.cashreceipt); if (!r) return;
@@ -672,6 +685,7 @@ function renderTxList() {
   }));
   $('#txList').querySelectorAll('select[data-id]').forEach(sel => sel.addEventListener('change', () => {
     const t = state.txs.find(x => x.id === sel.dataset.id); if (!t) return;
+    if (sel.value === '__loan') { sel.value = catOf(t); openLoanForm({ tx: t }); return; }
     if (t.manual) { t.cat = sel.value; save(); renderTxList(); return; } // own entries: no rule needed
     const same = state.txs.filter(x => x.desc.toLowerCase() === t.desc.toLowerCase());
     if (confirm(`Always put "${t.desc}" in ${sel.value}?\n\nOK: this one${same.length > 1 ? ` and the other ${same.length - 1}` : ''}, plus future imports.\nCancel: only this transaction.`)) {
@@ -683,17 +697,13 @@ function renderTxList() {
   }));
 }
 
-function renderInvestments(view) {
-  view.innerHTML = `<div class="card">
-    <h2>Coming soon</h2>
-    <p>This is where your Revolut Invest and Lightyear portfolios will appear:</p>
-    <ul>
-      <li>import of their PDF statements</li>
-      <li>every holding with quantity, price, value and gain</li>
-      <li>live prices, with the statement price as a fallback</li>
-      <li>your total net worth in HUF over time</li>
-    </ul>
-  </div>`;
+function renderWealth(view) {
+  view.innerHTML = `<div id="loans"></div>
+    <section class="card">
+      <h2>Balance sheet: coming next</h2>
+      <p class="muted small">Your net worth over time: Revolut balance, cash, savings, investments and loans, with the date each number is from.</p>
+    </section>`;
+  renderLoansSection($('#loans'));
 }
 
 function renderSettings(view) {
@@ -748,8 +758,8 @@ function renderSettings(view) {
   $('#restoreBtn').onclick = () => $('#restoreFile').click();
   $('#clearBtn').onclick = () => {
     if (!state.txs.length && !state.receipts.length) return toast('There are no transactions to delete.');
-    if (!confirm(`Delete all ${state.txs.length} transactions${state.receipts.length ? ` and ${state.receipts.length} receipts` : ''} from this phone? Your category rules are kept.`)) return;
-    state.txs = []; state.receipts = []; ui.month = null; ui.catFilter = null; save(); render(); toast('All transactions deleted.');
+    if (!confirm(`Delete all ${state.txs.length} transactions${state.receipts.length ? ` and ${state.receipts.length} receipts` : ''}${state.loans.length ? ` and ${state.loans.length} loans` : ''} from this phone? Your category rules are kept.`)) return;
+    state.txs = []; state.receipts = []; state.loans = []; ui.month = null; ui.catFilter = null; save(); render(); toast('All transactions deleted.');
   };
   $('#ruleForm').onsubmit = e => {
     e.preventDefault();
