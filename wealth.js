@@ -45,7 +45,7 @@ function bankAt(d, acct = 'revolut') {
   state.txs.forEach((t0, i) => { if (isBankTx(t0) && acctOf(t0) === acct) { const t = t0.bdate ? { ...t0, date: t0.bdate } : t0; (byCur[t.currency] || (byCur[t.currency] = [])).push({ t, i }); } });
   const snaps = (state.bankSnaps || []).filter(s => (s.acct || 'revolut') === acct);
   for (const s of snaps) (byCur[s.cur] || (byCur[s.cur] = []));
-  let total = 0, asOf = null, known = false, missing = false;
+  let total = 0, asOf = null, known = false, missing = false, byHand = false;
   for (const [cur, list] of Object.entries(byCur)) {
     // Last known balance on or before d. On a day with several transactions, the last one is the one nothing follows.
     const pts = list.filter(({ t }) => t.bal != null && t.date <= d);
@@ -57,7 +57,9 @@ function bankAt(d, acct = 'revolut') {
     }
     const snap = snaps.filter(s => s.cur === cur && s.date <= d).sort((a, b) => a.date.localeCompare(b.date)).pop();
     let v, from, fromIdx = -1;
-    if (snap && (!best || snap.date > best.t.date)) { v = snap.amount; from = snap.date; }
+    // A balance you entered yourself counts from its day (also over the bank's figure for the same day); a later
+    // statement takes over again.
+    if (snap && (!best || snap.date > best.t.date || (snap.src === 'manual' && snap.date === best.t.date))) { v = snap.amount; from = snap.date; if (snap.src === 'manual' && cur === BASE) byHand = true; }
     else if (best) { v = best.t.bal; from = best.t.date; fromIdx = best.i; }
     else { if (list.some(({ t }) => t.date <= d)) missing = true; continue; }
     // Transactions after that without a balance (older imports) still move it.
@@ -66,7 +68,7 @@ function bankAt(d, acct = 'revolut') {
     if (h == null) { missing = true; continue; }
     if (Math.abs(v) > 0.5 || cur === BASE) { total += h; known = true; if (!asOf || from > asOf) asOf = from; }
   }
-  return known ? { v: total, asOf, missing } : (missing ? { v: null, missing } : null);
+  return known ? { v: total, asOf, missing, byHand } : (missing ? { v: null, missing } : null);
 }
 
 /* ---------- Paid in advance: the not-yet-used part of costs spread over months ---------- */
@@ -190,7 +192,7 @@ function wealthMonths() {
   return out;
 }
 const asOfText = r => {
-  if (r.key.startsWith('bank')) return r.asOf ? `last balance ${dayLabel(r.asOf)}` : 'import a statement to see it';
+  if (r.key.startsWith('bank')) return r.asOf ? `${r.byHand ? 'set by you' : 'last balance'} ${dayLabel(r.asOf)}` : 'tap to enter, or import a statement';
   if (r.key === 'cash') return r.asOf ? `counted ${dayLabel(r.asOf)}${Math.round(r.since) ? `, ${r.since > 0 ? '+' : '−'}${fmt(Math.abs(r.since))} since` : ''}` : 'tap to count your wallet';
   if (r.key === 'lent' || r.key === 'owe') return 'open loans';
   if (r.key === 'invest') return 'money put in, not its value';
@@ -238,8 +240,8 @@ function renderWealth(view) {
     if (k === 'savings') openSnapForm('savings', r);
     else if (k === 'cash') openSnapForm('wallet', r);
     else if (k === 'lent' || k === 'owe') $('#loans').scrollIntoView({ behavior: 'smooth' });
-    else if (k === 'bank:kh') toast(r.asOf ? `Your K&amp;H balance on ${esc(dayLabel(r.asOf))}, from your last K&amp;H statement. Import a newer one to update it.` : 'Import a K&amp;H statement (PDF) to see your balance.');
-    else if (k === 'bank') toast(r.asOf ? `Your Revolut balance after your last imported transaction (${esc(dayLabel(r.asOf))}). Import a newer statement to update it.` : 'Import a Revolut statement (PDF, or CSV from the Excel option) to see your balance.');
+    else if (k === 'bank:kh') openBankForm('kh', r);
+    else if (k === 'bank') openBankForm('revolut', r);
     else if (k === 'invest') openItemForm(null, 'invest');
     else if (k === 'prepaid') toast(`Payments you spread over months (${state.txs.filter(t => t.spread && !t.excluded).map(t => esc(t.desc)).join(', ')}): the part for the months still to come.`);
     else if (r && r.item) openItemForm(r.item);
@@ -310,6 +312,37 @@ function openSnapForm(kind, r) {
     else { state.wallet = state.wallet.filter(x => x.date !== date); state.wallet.push({ date, amount: v }); }
     save(); sheet.hide(); render();
     toast(sav ? `Savings: ${esc(fmt(v))} on ${esc(dayText(date))}.` : `Wallet: ${esc(fmt(v))}. Cash you spend from now on comes off it.`);
+  };
+}
+
+// Correct an account balance by hand: the forint balance on a day. Kept apart from the statements' figures, so it
+// can be removed again; a newer statement takes over from it.
+function openBankForm(acct, r) {
+  const name = acct === 'kh' ? 'K&H account' : 'Revolut account', mine = s => (s.acct || 'revolut') === acct;
+  const hand = state.bankSnaps.filter(s => mine(s) && s.src === 'manual').sort((a, b) => b.date.localeCompare(a.date));
+  const now = bankAt(todayISO(), acct), others = Object.keys(Object.fromEntries(state.txs.filter(t => isBankTx(t) && acctOf(t) === acct && t.currency !== BASE).map(t => [t.currency, 1])));
+  const sh = sheet.show(`
+    <h2>${esc(name)}</h2>
+    <p class="muted small">${now && now.v != null ? `The app has <b>${esc(fmt(now.v))}</b>${now.asOf ? ` (${now.byHand ? 'set by you' : 'from your statement'}, ${esc(dayText(now.asOf))})` : ''}. ` : ''}If that's not right, enter the balance your banking app shows. It counts from that day; transactions you import after it still move it, and a newer statement takes over.</p>
+    ${amountInput('bAmount', BASE, null)}
+    <label class="small">On<input type="date" id="bDate" class="field" value="${esc(todayISO())}" max="${esc(todayISO())}"></label>
+    ${others.length ? `<p class="hint">This is the forint balance. Money in ${esc(others.join(', '))} on this account is added separately.</p>` : ''}
+    ${hand.length ? `<details style="margin-top:.75rem" open><summary class="small">Your corrections</summary><ul class="list">${hand.map(h => `<li class="small"><span>${esc(dayLabel(h.date))}</span><span>${esc(fmt(h.amount))} <button class="rmx" data-delbank="${esc(h.date)}" aria-label="Remove the correction of ${esc(dayLabel(h.date))}">✕</button></span></li>`).join('')}</ul></details>` : ''}
+    <div class="row2 sticky-actions"><button id="bCancel">Cancel</button><button class="primary" id="bSave">Save</button></div>`);
+  const a = $('#bAmount'); a.focus(); wireAmount(a, BASE);
+  $('#bCancel').onclick = () => sheet.hide();
+  sh.querySelectorAll('[data-delbank]').forEach(b => b.onclick = () => {
+    state.bankSnaps = state.bankSnaps.filter(s => !(mine(s) && s.src === 'manual' && s.date === b.dataset.delbank));
+    save(); sheet.hide(); render(); toast('Correction removed.');
+  });
+  $('#bSave').onclick = () => {
+    const v = readAmount(a, BASE), date = $('#bDate').value;
+    if (a.value.trim() === '' || !isFinite(v)) { toast('Enter the balance.', true); a.focus(); return; }
+    if (!date || date > todayISO()) { toast('Pick a day up to today.', true); return; }
+    state.bankSnaps = state.bankSnaps.filter(s => !(mine(s) && s.src === 'manual' && s.date === date && s.cur === BASE));
+    state.bankSnaps.push({ ...(acct === 'kh' ? { acct: 'kh' } : {}), date, cur: BASE, amount: v, src: 'manual' });
+    save(); sheet.hide(); render();
+    toast(`${esc(name)}: ${esc(fmt(v))} on ${esc(dayText(date))}.`);
   };
 }
 
