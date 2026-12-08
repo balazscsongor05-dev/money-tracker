@@ -90,7 +90,7 @@ function cashFlows() {
   const out = [];
   for (const t of state.txs) {
     const v = hufOf(t);
-    if (v == null) continue;
+    if (v == null || t.excluded) continue;
     if (t.manual && t.pay === 'cash' && (t.loan || kindOf(catOf(t)) !== 'ignore')) out.push({ date: t.date, v });
     else if (!t.manual && v < 0 && catOf(t) === CASH) out.push({ date: t.date, v: -v });
   }
@@ -103,7 +103,7 @@ function cashFlows() {
 function investFlows() {
   const inv = state.items.filter(i => i.type === 'invest'), per = {}, loose = [];
   for (const t of state.txs) {
-    if (t.loan || kindOf(catOf(t)) !== 'invest') continue;
+    if (t.loan || t.excluded || kindOf(catOf(t)) !== 'invest') continue;
     const v = hufOf(t);
     if (v == null) continue;
     const it = inv.find(i => nameIn(t.desc, i.name.replace(/\(.*?\)/g, ''))) || (inv.length === 1 ? inv[0] : null);

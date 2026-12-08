@@ -40,7 +40,7 @@ function nameIn(desc, person) {
 
 /* ---------- Suggestions after an import: "is this Anna paying back?" ---------- */
 function loanSuggestions() {
-  const out = [], free = t => !t.manual && !t.loan;
+  const out = [], free = t => !t.manual && !t.loan && !t.excluded;
   for (const l of state.loans) {
     const dismissed = new Set(l.dismissed || []);
     // A loan recorded as "by Revolut transfer" before the statement was imported: find that transfer.

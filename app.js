@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.9';
+const APP_VERSION = '1.10';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -413,7 +413,7 @@ function cashAllocation() {
   const wds = [], entries = [];
   for (const t of state.txs) {
     const v = hufOf(t);
-    if (v == null || !v) continue;
+    if (v == null || !v || t.excluded) continue;
     if (t.manual && t.pay === 'cash') {
       // Cash lent / paid back to someone leaves the wallet; cash borrowed / repaid to you comes into it.
       if (t.loan) { if (v < 0) entries.push({ t, amt: -v, loan: true }); else wds.push({ t, left: v, inflow: true }); }
@@ -443,7 +443,7 @@ function cashAllocation() {
 
 // Totals in HUF. Net = income − spending; money moved into investments is part of what you kept (shown as `inv`).
 function monthStats(m) {
-  const txs = state.txs.filter(t => t.date.startsWith(m));
+  const all = state.txs.filter(t => t.date.startsWith(m)), txs = all.filter(t => !t.excluded);
   const alloc = cashAllocation();
   let inc = 0, sp = 0, inv = 0, unconv = 0, withdrawn = 0, itemised = 0, covered = 0, fromEarlier = 0, spentLater = 0;
   const byCat = {}, counts = {}, incByCat = {};
@@ -468,7 +468,7 @@ function monthStats(m) {
   if (fg.inc) { inc += fg.inc; incByCat['Other income'] = (incByCat['Other income'] || 0) + fg.inc; }
   const cash = { withdrawn: round2(withdrawn), itemised: round2(itemised), rest: round2(withdrawn - covered),
     fromEarlier: round2(fromEarlier), spentLater: round2(spentLater) };
-  return { txs, inc: round2(inc), sp: round2(sp), inv: round2(inv), net: round2(inc - sp), byCat, incByCat, counts, unconv, cash, has: txs.length > 0 };
+  return { txs, deleted: all.filter(t => t.excluded), inc: round2(inc), sp: round2(sp), inv: round2(inv), net: round2(inc - sp), byCat, incByCat, counts, unconv, cash, has: txs.length > 0 };
 }
 
 /* ---------- Chart geometry ---------- */
@@ -606,7 +606,7 @@ function deltaHtml(cur, prev, upIsGood, prevLabel, asPoints) {
 }
 
 // Asked once, when there are top-ups or transfers from your own name: is that where your income comes from?
-const ownMoves = () => state.txs.filter(t => !t.manual && t.acct !== 'kh' && t.acct !== 'savings' && (t.type === 'TOPUP' || t.own || ownName(t.desc)));
+const ownMoves = () => state.txs.filter(t => !t.manual && !t.excluded && t.acct !== 'kh' && t.acct !== 'savings' && (t.type === 'TOPUP' || t.own || ownName(t.desc)));
 function viaQuestionHtml() {
   if (state.incomeVia != null) return '';
   const n = ownMoves().filter(t => t.amount > 0).length;
@@ -639,7 +639,9 @@ function renderOverview(view) {
   const now = new Date(), curM = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
   if (ui.month === curM) sum += ' <span class="muted">This month isn\'t over yet.</span>';
   if (s.unconv) sum += ` <span class="muted">${s.unconv} transaction${s.unconv === 1 ? '' : 's'} in other currencies ${s.unconv === 1 ? 'isn\'t' : 'aren\'t'} counted yet: exchange rates need an internet connection.</span>`;
-  const top = s.txs.filter(t => kindOf(catOf(t)) === 'expense' && hufOf(t) < 0).sort((a, b) => hufOf(a) - hufOf(b)).slice(0, 5);
+  const top = s.txs.filter(t => !t.loan && kindOf(catOf(t)) === 'expense' && hufOf(t) < 0).sort((a, b) => hufOf(a) - hufOf(b)).slice(0, 5);
+  const topIn = s.txs.filter(t => !t.loan && kindOf(catOf(t)) === 'income' && hufOf(t) > 0).sort((a, b) => hufOf(b) - hufOf(a)).slice(0, 5);
+  const ovRow = t => `<li><div><div class="desc">${esc(t.desc)}</div><div class="meta"><span>${esc(dayLabel(t.date))} · ${esc(catOf(t))}${t.currency !== BASE ? ` · ${esc(fmt(Math.abs(t.amount), t.currency))}` : ''}</span>${delBtn(t)}</div></div><span class="amt ${hufOf(t) > 0 ? 'pos' : ''}">${hufOf(t) > 0 ? '+' : ''}${esc(fmt(Math.abs(hufOf(t))))}</span></li>`;
 
   view.innerHTML = `
     ${ovSwitch()}
@@ -663,14 +665,47 @@ function renderOverview(view) {
       <div class="detail" id="trendDetail"></div>
       <details><summary>Last 12 months as a table</summary><div id="trendTable"></div></details>
     </section>
-    <section class="card"><h2>Biggest expenses</h2>${top.length ? '<ul class="list">' + top.map(t => `<li><div><div class="desc">${esc(t.desc)}</div><div class="meta">${esc(dayLabel(t.date))} · ${esc(catOf(t))}${t.currency !== BASE ? ` · ${esc(fmt(-t.amount, t.currency))}` : ''}</div></div><span class="amt">${esc(fmt(-hufOf(t)))}</span></li>`).join('') + '</ul>' : '<p class="muted">None.</p>'}</section>`;
+    <section class="card"><h2>Biggest expenses</h2>${top.length ? '<ul class="list">' + top.map(ovRow).join('') + '</ul>' : '<p class="muted">None.</p>'}
+      <p class="hint">Something that wasn't really your spending? Tap Delete: it stops counting everywhere.</p></section>
+    ${topIn.length ? `<section class="card"><h2>Biggest income</h2><ul class="list">${topIn.map(ovRow).join('')}</ul></section>` : ''}
+    ${deletedHtml(s.deleted)}`;
   categoryChart($('#catChart'), s);
   wireOvSwitch(view);
   wireReportButtons(view);
   view.querySelectorAll('[data-via]').forEach(b => b.onclick = () => setIncomeVia(b.dataset.via === 'yes'));
   wireLoanRows(view);
+  wireDeleteButtons(view);
   renderGroceries($('#groceries'));
   trendChart($('#trendChart'), $('#trendDetail'), $('#trendTable'));
+}
+
+/* ---------- Deleting a transaction by hand ----------
+   An imported transaction is kept but marked `excluded`, so importing the same statement again doesn't bring it
+   back. It stops counting in income, spending, Profit & loss and reports – on every tab at once, since they all
+   use monthStats. Account balances stay as the bank shows them. Your own entries (cash expenses) are removed. */
+const delBtn = t => (t.loan ? '' : `<button class="rbtn delbtn" data-del="${esc(t.id)}" aria-label="Delete ${esc(t.desc)}">Delete</button>`);
+function deletedHtml(list, inTx) {
+  if (!list.length) return '';
+  const rows = list.map(t => `<li><div><div class="desc">${esc(t.desc)}</div><div class="meta"><span>${esc(dayLabel(t.date))}</span><button class="rbtn" data-restore="${esc(t.id)}">↩ Restore</button></div></div><span class="amt muted">${t.amount > 0 ? '+' : ''}${esc(fmt(t.amount, t.currency))}</span></li>`).join('');
+  return `<${inTx ? 'details class="deleted"' : 'section class="card deleted"'}>${inTx ? `<summary>Deleted this month (${list.length})</summary>` : `<h2>Deleted this month</h2><p class="muted small">Not counted anywhere. Restore one to count it again.</p>`}<ul class="list">${rows}</ul></${inTx ? 'details' : 'section'}>`;
+}
+function wireDeleteButtons(root) {
+  root.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+    const t = state.txs.find(x => x.id === b.dataset.del); if (!t) return;
+    const amt = `${t.amount > 0 ? '+' : ''}${fmt(t.amount, t.currency)}`.replace(/[\u00a0\u202f]/g, ' ');
+    if (t.manual) {
+      if (!confirm(`Delete "${t.desc}" (${amt})?`)) return;
+      state.txs = state.txs.filter(x => x !== t); linkReceipts();
+    } else {
+      if (!confirm(`Delete "${t.desc}" (${amt})?\n\nIt won't count as income or spending anywhere: Overview, Transactions, Profit & loss and reports. Your account balance stays as the bank shows it. You can restore it at the bottom of the month.`)) return;
+      t.excluded = true;
+    }
+    save(); render(); toast(`Deleted “${esc(t.desc)}”.`);
+  });
+  root.querySelectorAll('[data-restore]').forEach(b => b.onclick = () => {
+    const t = state.txs.find(x => x.id === b.dataset.restore); if (!t) return;
+    delete t.excluded; save(); render(); toast(`Restored “${esc(t.desc)}”: it counts again.`);
+  });
 }
 
 /* ---------- Groceries by product (from Lidl receipts) ---------- */
@@ -776,7 +811,7 @@ function renderTxList() {
       const mark = t.manual ? `<span>${t.pay === 'cash' ? '💵 cash' : 'paid another way'}</span>` : t.acct === 'kh' ? '<span class="acctbadge">K&amp;H</span>' : '';
       const ln = t.loan && loanById(t.loan);
       const loanChip = ln ? `<button class="rbtn" data-openloan="${esc(ln.id)}">🤝 ${t.loanPay ? (isLent(ln) ? `${esc(ln.person)} paid back` : `paid back ${esc(ln.person)}`) : (isLent(ln) ? `lent to ${esc(ln.person)}` : `borrowed from ${esc(ln.person)}`)}</button>` : '';
-      html += `<li class="${kindOf(c) === 'ignore' || ln ? 'ignored' : ''}"><div>${t.manual && !ln ? `<button class="desc editlink" data-edit="${esc(t.id)}">${esc(t.desc)} <span class="muted">✎</span></button>` : `<div class="desc">${esc(t.desc)}</div>`}<div class="meta">${ln ? loanChip : catSelect(c, `data-id="${esc(t.id)}" aria-label="Category"`, 'catsel', true)}${mark}${rBtn}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}</div></div>
+      html += `<li class="${kindOf(c) === 'ignore' || ln ? 'ignored' : ''}"><div>${t.manual && !ln ? `<button class="desc editlink" data-edit="${esc(t.id)}">${esc(t.desc)} <span class="muted">✎</span></button>` : `<div class="desc">${esc(t.desc)}</div>`}<div class="meta">${ln ? loanChip : catSelect(c, `data-id="${esc(t.id)}" aria-label="Category"`, 'catsel', true)}${mark}${rBtn}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}${delBtn(t)}</div></div>
         <span class="amt ${t.amount > 0 ? 'pos' : ''}">${t.amount > 0 ? '+' : ''}${esc(fmt(t.amount, t.currency))}</span></li>`;
     }
     if (open) html += `<li class="rdetail">${receiptItemsHtml(r)}</li>`;
@@ -785,9 +820,11 @@ function renderTxList() {
   const txRows = rows.filter(x => x.t);
   const counted = t => { const k = kindOf(catOf(t)); return k && k !== 'ignore'; };
   const total = txRows.reduce((a, { t }) => a + (counted(t) ? (hufOf(t) || 0) : 0), 0);
-  $('#txList').innerHTML = rows.length
+  const del = monthStats(ui.month).deleted.filter(t => !q || t.desc.toLowerCase().includes(q));
+  $('#txList').innerHTML = (rows.length
     ? html + `<p class="hint">${txRows.length} transaction${txRows.length === 1 ? '' : 's'} · total ${esc(fmt(total))}</p>`
-    : '<p class="muted" style="margin-top:.8rem">No matching transactions.</p>';
+    : '<p class="muted" style="margin-top:.8rem">No matching transactions.</p>') + deletedHtml(del, true);
+  wireDeleteButtons($('#txList'));
   $('#txList').querySelectorAll('[data-toggle]').forEach(b => b.onclick = () => {
     ui.openReceipt = ui.openReceipt === b.dataset.toggle ? null : b.dataset.toggle; renderTxList();
   });

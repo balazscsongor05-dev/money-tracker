@@ -241,3 +241,6 @@ table.pl { margin: 0; font-size: .82rem; border-collapse: separate; border-spaci
 .reportbtns button { font-size: .9rem; }
 .reportbtns { margin: -.25rem 0 1rem; }
 .reportbtns button { font-size: .9rem; }
+.delbtn { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, transparent); }
+details.deleted { margin-top: .9rem; border-top: 1px solid var(--border); padding-top: .6rem; }
+details.deleted summary { color: var(--muted); font-size: .9rem; cursor: pointer; }
