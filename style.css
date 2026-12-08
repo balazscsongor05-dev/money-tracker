@@ -236,3 +236,4 @@ table.pl { margin: 0; font-size: .82rem; border-collapse: separate; border-spaci
 .ask p { margin: .25rem 0 .8rem; }
 .switchrow { display: flex; gap: .6rem; align-items: flex-start; font-weight: 500; }
 .switchrow input { width: 1.25rem; height: 1.25rem; margin-top: .1rem; flex: none; }
+.acctbadge { font-size: .7rem; font-weight: 650; padding: .05rem .35rem; border-radius: .35rem; background: var(--hover); color: var(--muted); }

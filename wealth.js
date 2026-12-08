@@ -36,11 +36,15 @@ function anchoredAt(snaps, flows, d, back = true) {
 }
 
 /* ---------- Revolut account ---------- */
+// Bank accounts: Revolut (no acct) and K&H (acct 'kh'). Balances follow the booking date.
+const acctOf = t => t.acct || 'revolut';
 const isBankTx = t => !t.manual && t.acct !== 'savings';
-function bankAt(d) {
+const hasAcct = a => state.txs.some(t => isBankTx(t) && acctOf(t) === a) || state.bankSnaps.some(s => (s.acct || 'revolut') === a);
+function bankAt(d, acct = 'revolut') {
   const byCur = {};
-  state.txs.forEach((t, i) => { if (isBankTx(t)) (byCur[t.currency] || (byCur[t.currency] = [])).push({ t, i }); });
-  for (const s of state.bankSnaps || []) (byCur[s.cur] || (byCur[s.cur] = []));
+  state.txs.forEach((t0, i) => { if (isBankTx(t0) && acctOf(t0) === acct) { const t = t0.bdate ? { ...t0, date: t0.bdate } : t0; (byCur[t.currency] || (byCur[t.currency] = [])).push({ t, i }); } });
+  const snaps = (state.bankSnaps || []).filter(s => (s.acct || 'revolut') === acct);
+  for (const s of snaps) (byCur[s.cur] || (byCur[s.cur] = []));
   let total = 0, asOf = null, known = false, missing = false;
   for (const [cur, list] of Object.entries(byCur)) {
     // Last known balance on or before d. On a day with several transactions, the last one is the one nothing follows.
@@ -51,7 +55,7 @@ function bankAt(d) {
       const same = pts.filter(({ t }) => t.date === day);
       best = (same.find(p => !same.some(q => q !== p && Math.abs(q.t.bal - q.t.amount - p.t.bal) < 0.005)) || same[same.length - 1]);
     }
-    const snap = (state.bankSnaps || []).filter(s => s.cur === cur && s.date <= d).sort((a, b) => a.date.localeCompare(b.date)).pop();
+    const snap = snaps.filter(s => s.cur === cur && s.date <= d).sort((a, b) => a.date.localeCompare(b.date)).pop();
     let v, from, fromIdx = -1;
     if (snap && (!best || snap.date > best.t.date)) { v = snap.amount; from = snap.date; }
     else if (best) { v = best.t.bal; from = best.t.date; fromIdx = best.i; }
@@ -140,8 +144,8 @@ function loansAt(d) {
 /* ---------- The balance sheet on one day ---------- */
 function balanceSheet(d) {
   const rows = [], inv = investFlows();
-  const bank = bankAt(d);
-  rows.push({ key: 'bank', side: 'a', label: 'Revolut account', ...(bank || { v: null }) });
+  if (hasAcct('revolut') || !hasAcct('kh')) rows.push({ key: 'bank', side: 'a', label: 'Revolut account', ...(bankAt(d) || { v: null }) });
+  if (hasAcct('kh')) rows.push({ key: 'bank:kh', side: 'a', label: 'K&H account', ...(bankAt(d, 'kh') || { v: null }) });
   const sav = anchoredAt(savingsSnaps(), savingsFlows(), d, true);
   if (sav || state.savings.length) rows.push({ key: 'savings', side: 'a', label: 'Savings vaults', ...(sav || { v: null }) });
   const wal = anchoredAt(state.wallet, cashFlows(), d, false);
@@ -172,7 +176,7 @@ function wealthMonths() {
   return out;
 }
 const asOfText = r => {
-  if (r.key === 'bank') return r.asOf ? `last balance ${dayLabel(r.asOf)}` : 'import a statement to see it';
+  if (r.key.startsWith('bank')) return r.asOf ? `last balance ${dayLabel(r.asOf)}` : 'import a statement to see it';
   if (r.key === 'cash') return r.asOf ? `counted ${dayLabel(r.asOf)}${Math.round(r.since) ? `, ${r.since > 0 ? '+' : '−'}${fmt(Math.abs(r.since))} since` : ''}` : 'tap to count your wallet';
   if (r.key === 'lent' || r.key === 'owe') return 'open loans';
   if (r.key === 'invest') return 'money put in, not its value';
@@ -219,6 +223,7 @@ function renderWealth(view) {
     if (k === 'savings') openSnapForm('savings', r);
     else if (k === 'cash') openSnapForm('wallet', r);
     else if (k === 'lent' || k === 'owe') $('#loans').scrollIntoView({ behavior: 'smooth' });
+    else if (k === 'bank:kh') toast(r.asOf ? `Your K&amp;H balance on ${esc(dayLabel(r.asOf))}, from your last K&amp;H statement. Import a newer one to update it.` : 'Import a K&amp;H statement (PDF) to see your balance.');
     else if (k === 'bank') toast(r.asOf ? `Your Revolut balance after your last imported transaction (${esc(dayLabel(r.asOf))}). Import a newer statement to update it.` : 'Import a Revolut statement (PDF, or CSV from the Excel option) to see your balance.');
     else if (k === 'invest') openItemForm(null, 'invest');
     else if (r && r.item) openItemForm(r.item);
@@ -373,6 +378,18 @@ function applyBankPdf(res) {
   }
   if (res.owner && !state.owner) state.owner = res.owner;
   return out;
+}
+function applyKhPdf(res) {
+  for (const b of res.balances) {
+    const date = b.kind === 'open' ? shiftDay(b.date, -1) : b.date;
+    if (!date) continue;
+    state.bankSnaps = state.bankSnaps.filter(s => !(s.acct === 'kh' && s.date === date && s.cur === b.cur));
+    state.bankSnaps.push({ acct: 'kh', date, cur: b.cur, amount: b.amount, src: 'pdf' });
+  }
+  if (res.from && res.to && !state.khPeriods.some(p => p.from === res.from && p.to === res.to)) state.khPeriods.push({ from: res.from, to: res.to });
+  if (res.owner && !state.owner) state.owner = res.owner;
+  const close = res.balances.find(b => b.kind === 'close');
+  return [close ? `K&H ${fmt(close.amount, close.cur)} on ${dayText(close.date)}` : 'K&H statement read', ...(res.checked ? [] : ['check the K&H transactions: they don\'t add up to the closing balance'])];
 }
 function applyInvestPdf(res) {
   const out = [];

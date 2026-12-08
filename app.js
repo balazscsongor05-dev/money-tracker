@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.7';
+const APP_VERSION = '1.8';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -11,7 +11,7 @@ const KIND_LABEL = { expense: 'Spending', income: 'Income', invest: 'Investing',
 const DEFAULT_CATEGORIES = [
   ['Groceries', 'expense'], ['Eating out', 'expense'], ['Transport', 'expense'], ['Shopping', 'expense'],
   ['Bills & utilities', 'expense'], ['Subscriptions', 'expense'], ['Health & beauty', 'expense'],
-  ['Travel', 'expense'], ['Entertainment', 'expense'], ['Cash', 'expense'], ['Transfers out', 'expense'], ['Other', 'expense'],
+  ['Travel', 'expense'], ['Entertainment', 'expense'], ['Bank fees', 'expense'], ['Cash', 'expense'], ['Transfers out', 'expense'], ['Other', 'expense'],
   ['Salary', 'income'], [VIA, 'income'], ['Interest', 'income'], ['Transfers in', 'income'], ['Refunds', 'income'], ['Other income', 'income'],
   ['Investments', 'invest'],
   ['Savings', 'ignore'], ['Top-ups', 'ignore'], [IGN, 'ignore']
@@ -68,7 +68,7 @@ const idb = (() => {
 
 function freshState() {
   return { version: 4, txs: [], rules: DEFAULT_RULES.map(r => ({ ...r })), categories: DEFAULT_CATEGORIES.map(c => ({ ...c })), fx: {}, receipts: [], productRules: {}, loans: [],
-    savings: [], wallet: [], items: [], bankSnaps: [], owner: null, incomeVia: null };
+    savings: [], wallet: [], items: [], bankSnaps: [], owner: null, incomeVia: null, khPeriods: [] };
 }
 function migrate(s) {
   if (!s || !Array.isArray(s.txs)) return freshState();
@@ -99,7 +99,11 @@ function migrate(s) {
     for (const c of DEFAULT_CATEGORIES) if (!s.categories.some(x => x.name === c.name)) s.categories.push({ ...c });
     if (!('incomeVia' in s)) s.incomeVia = null;
   }
-  s.version = 5;
+  if (s.version < 6) { // 1.8: K&H account
+    for (const c of DEFAULT_CATEGORIES) if (!s.categories.some(x => x.name === c.name)) s.categories.push({ ...c });
+  }
+  if (!Array.isArray(s.khPeriods)) s.khPeriods = [];
+  s.version = 6;
   return s;
 }
 let state = freshState();
@@ -128,6 +132,13 @@ function kwMatch(desc, kw) {
   return false;
 }
 const kindOf = c => { const m = state.categories.find(x => x.name === c); return m ? m.kind : null; };
+// Your own name in a transfer ("Ferenc C Balazs", "BALÁZS FERENC CSONGOR"): at least two parts of it.
+function ownName(desc) {
+  if (!state.owner) return false;
+  const d = ' ' + norm(desc).replace(/[^a-z0-9]+/g, ' ') + ' ', parts = norm(state.owner).split(/[^a-z0-9]+/).filter(p => p.length >= 2);
+  return parts.filter(p => d.includes(' ' + p + ' ')).length >= Math.min(2, parts.length);
+}
+const khCovers = d => state.khPeriods.some(p => p.from <= d && d <= p.to);
 function catOf(t) {
   if (t.loan) return LOAN_CAT; // lent / borrowed / repaid: not spending or income
   if (t.cat && kindOf(t.cat)) return t.cat;
@@ -135,8 +146,9 @@ function catOf(t) {
   if (t.type === 'EXCHANGE' && kindOf(IGN)) return IGN;
   // Money moving between your own accounts (top-ups, transfers in your own name). If your income arrives at your
   // other bank and you move it here, money in from there is your income (and money sent back takes it off).
-  const own = state.owner && nameIn(t.desc, state.owner);
-  if ((own || t.type === 'TOPUP') && state.incomeVia && kindOf(VIA)) return VIA;
+  // Once K&H statements cover a day, your income is counted where it arrives (at K&H) and moving it is just moving.
+  const own = t.own || ownName(t.desc);
+  if ((own || t.type === 'TOPUP') && t.acct !== 'kh' && state.incomeVia && kindOf(VIA) && !khCovers(t.date)) return VIA;
   if (own && kindOf(IGN)) return IGN;
   for (const r of state.rules) if (kwMatch(t.desc, r.kw) && kindOf(r.cat)) return r.cat;
   const pick = (...names) => names.find(kindOf) || (t.amount > 0 ? 'Other income' : 'Other');
@@ -144,6 +156,9 @@ function catOf(t) {
     case 'ATM': return pick('Cash');
     case 'REFUND': case 'CARD_REFUND': return pick('Refunds');
     case 'TOPUP': return pick('Top-ups');
+    case 'PAYROLL': return pick('Salary');
+    case 'FEE': return pick('Bank fees');
+    case 'INTEREST': return pick('Interest');
     case 'TRANSFER': return t.amount > 0 ? pick('Transfers in') : pick('Transfers out');
   }
   return t.amount > 0 ? 'Other income' : 'Other';
@@ -306,10 +321,22 @@ function fillBalance(old, t) { if (old && old.bal == null && t.bal != null) old.
 function twinOf(t, batch, used) {
   const dn = d => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 864e5;
   const src = x => x.src || 'csv';
-  const hit = [...state.txs, ...batch].find(x => !x.manual && x.acct !== 'savings' && !used.has(x) && src(x) !== src(t) && x.currency === t.currency &&
+  const hit = [...state.txs, ...batch].find(x => !x.manual && !x.acct && !t.acct && !used.has(x) && src(x) !== src(t) && x.currency === t.currency &&
     Math.abs(x.amount - t.amount) < 0.005 && (x.bal != null && t.bal != null ? Math.abs(x.bal - t.bal) < 0.005 : Math.abs(dn(x.date) - dn(t.date)) <= 3));
   if (hit) used.add(hit);
   return hit;
+}
+// Transactions from a K&H statement (a separate account: never matched with Revolut ones).
+function khTransactions(res, stats, seen) {
+  const out = [];
+  for (const x of res.txs) {
+    const t = { ...x, amount: round2(x.amount), acct: 'kh', src: 'kh' };
+    if (!t.own) delete t.own;
+    t.id = ['kh', t.bdate, t.ref || t.desc, t.amount].join('|');
+    if (seen.has(t.id)) { stats.dup++; continue; }
+    seen.add(t.id); out.push(t); stats.added++;
+  }
+  return out;
 }
 // Transactions from a Revolut PDF statement.
 function pdfTransactions(res, stats, seen, batch) {
@@ -336,6 +363,7 @@ async function importFiles(files) {
         catch (e) { throw new Error(navigator.onLine === false ? 'The PDF reader isn\'t downloaded yet. Connect to the internet once and try again.' : 'Couldn\'t open this PDF.'); }
         const res = parseStatementPdf(lines);
         if (res.kind === 'bank') batch.push(...pdfTransactions(res, stats, seen, batch));
+        if (res.kind === 'kh') batch.push(...khTransactions(res, stats, seen));
         pdfs.push(res);
       } else batch.push(...parseRevolut(await f.text(), stats, seen));
     } catch (e) {
@@ -345,7 +373,7 @@ async function importFiles(files) {
     }
   }
   sheet.hide();
-  const notes = pdfs.flatMap(r => r.kind === 'bank' ? applyBankPdf(r) : applyInvestPdf(r));
+  const notes = pdfs.flatMap(r => r.kind === 'bank' ? applyBankPdf(r) : r.kind === 'kh' ? applyKhPdf(r) : applyInvestPdf(r));
   const onlyInvest = pdfs.length && pdfs.every(r => r.kind === 'invest');
   afterImport(batch, stats, notes, onlyInvest ? '#wealth' : '#overview');
 }
@@ -578,7 +606,7 @@ function deltaHtml(cur, prev, upIsGood, prevLabel, asPoints) {
 }
 
 // Asked once, when there are top-ups or transfers from your own name: is that where your income comes from?
-const ownMoves = () => state.txs.filter(t => !t.manual && (t.type === 'TOPUP' || (state.owner && nameIn(t.desc, state.owner))));
+const ownMoves = () => state.txs.filter(t => !t.manual && t.acct !== 'kh' && t.acct !== 'savings' && (t.type === 'TOPUP' || t.own || ownName(t.desc)));
 function viaQuestionHtml() {
   if (state.incomeVia != null) return '';
   const n = ownMoves().filter(t => t.amount > 0).length;
@@ -743,7 +771,7 @@ function renderTxList() {
       html += `<li class="rrow"><div><div class="desc">Lidl receipt</div><div class="meta">${rBtn}<span>Revolut payment not imported yet</span><button class="rbtn" data-cashreceipt="${esc(r.id)}">💵 Paid in cash</button></div></div><span class="amt muted">${esc(fmt(-r.total))}</span></li>`;
     } else {
       const c = catOf(t), foreign = t.currency !== BASE, huf = hufOf(t);
-      const mark = t.manual ? `<span>${t.pay === 'cash' ? '💵 cash' : 'paid another way'}</span>` : '';
+      const mark = t.manual ? `<span>${t.pay === 'cash' ? '💵 cash' : 'paid another way'}</span>` : t.acct === 'kh' ? '<span class="acctbadge">K&amp;H</span>' : '';
       const ln = t.loan && loanById(t.loan);
       const loanChip = ln ? `<button class="rbtn" data-openloan="${esc(ln.id)}">🤝 ${t.loanPay ? (isLent(ln) ? `${esc(ln.person)} paid back` : `paid back ${esc(ln.person)}`) : (isLent(ln) ? `lent to ${esc(ln.person)}` : `borrowed from ${esc(ln.person)}`)}</button>` : '';
       html += `<li class="${kindOf(c) === 'ignore' || ln ? 'ignored' : ''}"><div>${t.manual && !ln ? `<button class="desc editlink" data-edit="${esc(t.id)}">${esc(t.desc)} <span class="muted">✎</span></button>` : `<div class="desc">${esc(t.desc)}</div>`}<div class="meta">${ln ? loanChip : catSelect(c, `data-id="${esc(t.id)}" aria-label="Category"`, 'catsel', true)}${mark}${rBtn}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}</div></div>
@@ -803,6 +831,7 @@ function renderSettings(view) {
         <li>In the share sheet, choose <b>Save to Files</b>.</li>
         <li>Come back here, tap the button below and pick the file. Already imported transactions are skipped, so overlapping periods and mixing PDF and Excel are fine.</li>
         <li>Lightyear and Revolut Invest statements (PDF) update your investments in Wealth.</li>
+        <li><b>K&amp;H:</b> in K&amp;H mobilbank, download your monthly account statement (bankszámlakivonat, PDF) and import it here the same way.</li>
       </ol>
       <button class="primary" style="width:100%" data-action="import">Import statement</button>
     </section>
@@ -851,7 +880,7 @@ function renderSettings(view) {
   $('#clearBtn').onclick = () => {
     if (!state.txs.length && !state.receipts.length) return toast('There are no transactions to delete.');
     if (!confirm(`Delete all ${state.txs.length} transactions${state.receipts.length ? ` and ${state.receipts.length} receipts` : ''}${state.loans.length ? ` and ${state.loans.length} loans` : ''}, and your balance sheet values, from this phone? Your category rules are kept.`)) return;
-    state.txs = []; state.receipts = []; state.loans = []; state.savings = []; state.wallet = []; state.items = []; state.bankSnaps = []; state.owner = null; ui.month = null; ui.catFilter = null; save(); render(); toast('All transactions deleted.');
+    state.txs = []; state.receipts = []; state.loans = []; state.savings = []; state.wallet = []; state.items = []; state.bankSnaps = []; state.owner = null; state.khPeriods = []; ui.month = null; ui.catFilter = null; save(); render(); toast('All transactions deleted.');
   };
   $('#ruleForm').onsubmit = e => {
     e.preventDefault();

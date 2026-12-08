@@ -1,10 +1,11 @@
 'use strict';
 /* Money Tracker – reading PDF statements on the phone (pdf.js, bundled in pdf/, loaded on first use).
-   Three kinds are recognised:
+   Four kinds are recognised:
      • Revolut account statement ("Egyedi kivonat", Hungarian): current-account transactions with the balance after
        each one, savings (vault) opening and closing balances, daily savings interest per vault, the holder's name.
      • Revolut Invest account statement (English): total value per currency at the end of the period.
      • Lightyear statement (Hungarian): portfolio total on the value date.
+     • K&H bank account statement ("Bankszámlakivonat"): transactions, opening and closing balance, holder's name.
    Nothing leaves the phone. The parsers work on text lines, so they can be tested on a computer too. */
 
 const HU_MONTHS = ['január', 'február', 'március', 'április', 'május', 'június', 'július', 'augusztus', 'szeptember', 'október', 'november', 'december'];
@@ -62,6 +63,7 @@ function itemsToLines(pages) {
 function parseStatementPdf(lines) {
   const all = lines.map(l => l.text).join('\n');
   if (/Lightyear-számlakivonat/.test(all)) return parseLightyearPdf(lines);
+  if (/K&H Bank/.test(all) && /^BANKSZÁMLAKIVONAT/m.test(all)) return parseKhPdf(lines);
   if (/Account summary/.test(all) && /Revolut Securities/.test(all)) return parseRevolutInvestPdf(lines);
   if (/Egyedi kivonat/.test(all) && /Folyószámlák/.test(all)) return parseRevolutBankPdf(lines);
   throw new Error('This PDF isn\'t a statement the app can read. It reads Revolut account statements (in Hungarian), Revolut Invest statements and Lightyear statements.');
@@ -165,6 +167,70 @@ function parseLightyearPdf(lines) {
   if (!tot || !date) throw new Error('Couldn\'t find the portfolio total in this Lightyear statement.');
   const txt = tot.items.slice(1).map(i => i.s).join(' ');
   return { kind: 'invest', values: [{ name: 'Lightyear', cur: curOfSymbol(txt) || 'HUF', date, amount: huNum(txt) }] };
+}
+
+/* ---------- K&H account statement ---------- */
+const khDate = s => { const m = String(s).match(/(\d{4})[./](\d{2})[./](\d{2})/); return m ? iso(m[1], +m[2], +m[3]) : null; };
+function parseKhPdf(lines) {
+  const res = { kind: 'kh', from: null, to: null, owner: null, txs: [], balances: [] };
+  let on = false, cur = 'HUF', row = null, rows = [];
+  const endRow = () => { if (row) { rows.push(row); row = null; } };
+  for (const l of lines) {
+    const t = l.text, x0 = l.items[0].x;
+    if (/^BANKSZÁMLAKIVONAT\b/.test(t)) { on = true; endRow(); continue; } // skips the summary page in front
+    if (!on) continue;
+    if (row && l.p !== row.p) endRow();
+    let m;
+    if ((m = t.match(/Időszak:\s*(\S+)\s*-\s*(\S+)/))) { res.from = khDate(m[1]); res.to = khDate(m[2]); }
+    if (/^Számlatulajdonos neve:/.test(t)) res.owner = l.items.filter(i => i.x > l.items[0].x + 20 && i.x < 300).map(i => i.s).join(' ').trim() || null;
+    if ((m = t.match(/^Devizanem:\s*([A-Z]{3})/))) cur = m[1];
+    if ((m = t.match(/^(NYITÓEGYENLEG|ZÁRÓEGYENLEG)\s+(\S+)\s*:\s*(.+)$/))) {
+      endRow();
+      res.balances.push({ kind: m[1] === 'NYITÓEGYENLEG' ? 'open' : 'close', date: khDate(m[2]), cur, amount: huNum(m[3]) });
+      continue;
+    }
+    if (/^(ÁTVITEL|ÖSSZESEN|ÁTHOZAT):/.test(t)) { endRow(); continue; }
+    if (x0 < 100 && /^\d{4}\.\d{2}\.\d{2}$/.test(l.items[0].s) && l.items.length >= 3) {
+      endRow();
+      const amt = l.items.filter(i => i.x > 450).map(i => i.s).join(' ');
+      row = { p: l.p, bdate: khDate(l.items[0].s), vdate: khDate(l.items[1].s), type: l.items.filter(i => i.x > 150 && i.x <= 450).map(i => i.s).join(' '), amount: huNum(amt), details: [] };
+    } else if (row && x0 >= 150) row.details.push(t);
+    else endRow();
+  }
+  endRow();
+  const open = res.balances.find(b => b.kind === 'open');
+  let bal = open ? open.amount : null;
+  for (const r of rows) {
+    if (!r.bdate || isNaN(r.amount)) continue;
+    const d = r.details.join(' ').replace(/\s+/g, ' ').trim(), ty = r.type;
+    if (bal != null) bal = Math.round((bal + r.amount) * 100) / 100;
+    const ref = (d.match(/Ref\.:\s*(\S+)/) || [])[1] || '';
+    // The day it happened: the card date in the details, otherwise the earlier of booking and value date.
+    const when = khDate((d.match(/\d{4}\/\d{2}\/\d{2}/) || [])[0]) || [r.vdate, r.bdate].filter(Boolean).sort()[0];
+    let desc = ty, type = '', own = false;
+    if (/^Vásárlás/.test(ty)) {
+      type = 'CARD_PAYMENT';
+      const mm = d.match(/\d{4}\/\d{2}\/\d{2}\s+(.+?)(?:,[A-Z]{3}\b.*)?$/);
+      desc = mm ? mm[1].replace(/\s+\/$/, '').replace(/\s+[\d.]+ HUF\/[A-Z]{3}$/, '').trim() : ty;
+      if (/^revolut\b/i.test(desc)) own = true; // topping up your Revolut with the K&H card
+    } else if (/Pénzküldés/.test(ty)) {
+      type = 'TRANSFER';
+      const mm = d.match(/^\S+\s+(.+?)\s+\d+ [A-Z]{3}\b/); desc = mm ? mm[1] : ty;
+    } else if (/díj|költség|Mobilinfo/i.test(ty)) type = 'FEE';
+    else if (/^Kamat/.test(ty)) { type = 'INTEREST'; desc = 'K&H interest'; }
+    else if (/készpénz|ATM/i.test(ty)) type = 'ATM';
+    else if (/átutalás|Átutalás/.test(ty)) {
+      type = /Csoportos.*jóváírás/i.test(ty) ? 'PAYROLL' : 'TRANSFER';
+      const mm = d.match(/Szla\.:\s*[A-Z]{2}\d[\d ]*?,?\s+(.+?)(?:\s+(?:Közl\.:|Tr\. azon\.:|Eredeti összeg|Hiv\.:)|$)/);
+      const note = (d.match(/Közl\.:\s*(.+?)(?:\s+Tr\. azon\.:|$)/) || [])[1];
+      desc = (mm ? mm[1].replace(/,$/, '') : ty) + (note ? ' – ' + note : '');
+    }
+    res.txs.push({ date: when, bdate: r.bdate, desc: desc || ty, amount: r.amount, bal, currency: cur, type, ref, own });
+  }
+  const close = res.balances.find(b => b.kind === 'close');
+  res.checked = !!(close && bal != null && Math.abs(bal - close.amount) < 0.01);
+  if (!res.txs.length && !res.balances.length) throw new Error('Couldn\'t find any transactions in this K&H statement.');
+  return res;
 }
 
 if (typeof module !== 'undefined') module.exports = { huDate, enDate, huNum, itemsToLines, parseStatementPdf };
