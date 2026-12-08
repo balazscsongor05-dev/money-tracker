@@ -254,3 +254,12 @@ details.deleted summary { color: var(--muted); font-size: .9rem; cursor: pointer
 .remrow input { margin-top: .25rem; width: 1.1rem; height: 1.1rem; flex: none; }
 .remrow > span { display: flex; flex-direction: column; min-width: 0; }
 .remper { max-width: 7.5rem; flex: none; }
+.acctbadge.rev { opacity: .75; }
+.acctable { width: 100%; border-collapse: collapse; font-size: .95rem; }
+.acctable th { font-weight: 500; color: var(--muted); font-size: .8rem; text-align: left; padding: 0 0 .3rem; }
+.acctable td { padding: .55rem 0; border-top: 1px solid var(--border); }
+.acctable .num { text-align: right; }
+.acctable tr[data-acctgo] { cursor: pointer; }
+.acctable tr.tot td { font-weight: 700; border-top: 2px solid var(--border); }
+.acctable .pos { color: var(--good); }
+.acctchips { margin: .6rem 0 .6rem; }

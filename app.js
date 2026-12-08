@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.14';
+const APP_VERSION = '1.15';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -655,6 +655,7 @@ function renderOverview(view) {
       <div class="tile"><div class="label">Net (kept)</div><div class="value">${esc(fmt(s.net))}</div>${deltaHtml(s.net, p.has ? p.net : null, true, prevLabel)}${s.inv > 0 ? `<div class="delta">incl. ${esc(fmt(s.inv))} invested</div>` : ''}</div>
       <div class="tile"><div class="label">Savings rate</div><div class="value">${rate != null ? pct(rate) : '–'}</div>${rate != null ? deltaHtml(rate, prate, true, prevLabel, true) : '<div class="delta">No income</div>'}</div>
     </div>
+    ${byAccountHtml(s)}
     <section class="card"><h2>Spending by category</h2><div class="chart" id="catChart"></div><p class="hint">Tap a category to see its transactions.</p></section>
     ${loansCardHtml()}
     ${s.cash.withdrawn > 0 || s.cash.itemised > 0 ? cashCardHtml(s.cash) : ''}
@@ -677,6 +678,7 @@ function renderOverview(view) {
   wireLoanRows(view);
   wireDeleteButtons(view);
   wireSpreadButtons(view);
+  view.querySelectorAll('[data-acctgo]').forEach(r => r.onclick = () => { ui.acctFilter = r.dataset.acctgo; ui.catFilter = null; ui.search = ''; location.hash = '#transactions'; });
   renderGroceries($('#groceries'));
   trendChart($('#trendChart'), $('#trendDetail'), $('#trendTable'));
 }
@@ -708,6 +710,35 @@ function wireDeleteButtons(root) {
     const t = state.txs.find(x => x.id === b.dataset.restore); if (!t) return;
     delete t.excluded; save(); render(); toast(`Restored “${esc(t.desc)}”: it counts again.`);
   });
+}
+
+/* ---------- Accounts side by side ----------
+   Revolut and K&H (and cash you log) are counted together everywhere; these show what came from where.
+   Money moved between your own accounts isn't income or spending, so it isn't in any of the totals. */
+const SRC_LABEL = { revolut: 'Revolut', kh: 'K&H', cash: 'Cash', other: 'Paid another way' };
+const srcOf = t => (t.manual ? (t.pay === 'cash' ? 'cash' : 'other') : t.acct === 'kh' ? 'kh' : 'revolut');
+function byAccountHtml(s) {
+  const by = {}, alloc = cashAllocation();
+  for (const { t, v } of s.counted) {
+    const k = kindOf(catOf(t)); if (v == null || t.loan || (k !== 'income' && k !== 'expense')) continue;
+    const a = by[srcOf(t)] || (by[srcOf(t)] = { in: 0, out: 0, n: 0 });
+    // Cash taken out counts as "Cash" on its account until you log what you spent it on (then it counts under Cash).
+    if (k === 'income') a.in += v; else a.out -= v + (!t.manual && catOf(t) === CASH ? alloc.covered[t.id] || 0 : 0); a.n++;
+  }
+  const rows = Object.keys(SRC_LABEL).filter(k => by[k]);
+  if (rows.length < 2) return '';
+  const tin = rows.reduce((x, k) => x + by[k].in, 0), tout = rows.reduce((x, k) => x + by[k].out, 0);
+  return `<section class="card"><h2>By account</h2>
+    <table class="acctable"><thead><tr><th></th><th class="num">Money in</th><th class="num">Spent</th></tr></thead><tbody>
+    ${rows.map(k => `<tr data-acctgo="${k}"><td>${esc(SRC_LABEL[k])} <span class="muted small">›</span></td><td class="num pos">${by[k].in ? '+' + esc(fmt(by[k].in)) : '–'}</td><td class="num">${by[k].out ? esc(fmt(by[k].out)) : '–'}</td></tr>`).join('')}
+    <tr class="tot"><td>Together</td><td class="num pos">+${esc(fmt(tin))}</td><td class="num">${esc(fmt(tout))}</td></tr></tbody></table>
+    <p class="hint">Moving money between your own accounts isn't counted. Tap an account to see its transactions.</p></section>`;
+}
+function acctChipsHtml() {
+  const here = new Set(monthStats(ui.month).txs.map(srcOf));
+  if (ui.acctFilter && !here.has(ui.acctFilter)) ui.acctFilter = null;
+  if (here.size < 2) return '';
+  return `<div class="chips small-chips acctchips"><button class="chipbtn${ui.acctFilter ? '' : ' on'}" data-acctf="">All</button>${Object.keys(SRC_LABEL).filter(k => here.has(k)).map(k => `<button class="chipbtn${ui.acctFilter === k ? ' on' : ''}" data-acctf="${k}">${esc(SRC_LABEL[k])}</button>`).join('')}</div>`;
 }
 
 /* ---------- Spreading a cost over months ----------
@@ -828,10 +859,12 @@ function renderTransactions(view) {
   view.innerHTML = `
     ${ui.catFilter ? `<span class="chip">${esc(ui.catFilter)}<button id="clearCat" aria-label="Show all categories">✕</button></span>` : ''}
     <div class="row2 addrow"><button data-action="expense">💵 Cash expense</button><button data-action="receipt">🧾 Lidl receipt</button></div>
+    ${acctChipsHtml()}
     <input type="search" id="search" placeholder="Search this month" value="${esc(ui.search)}">
     <div class="card" style="margin-top:.75rem;padding-top:.2rem" id="txList"></div>`;
   if ($('#clearCat')) $('#clearCat').onclick = () => { ui.catFilter = null; render(); };
   $('#search').oninput = e => { ui.search = e.target.value; renderTxList(); };
+  view.querySelectorAll('[data-acctf]').forEach(b => b.onclick = () => { ui.acctFilter = b.dataset.acctf || null; render(); });
   wireActions(view);
   renderTxList();
 }
@@ -876,12 +909,12 @@ function renderTxList() {
   const recOf = {}; state.receipts.forEach(r => { if (r.txId) recOf[r.txId] = r; });
   const itemHit = r => r && nq && r.items.some(it => norm(it.name).includes(nq) || norm(it.product).includes(nq));
   const rows = monthStats(ui.month).txs
-    .filter(t => (!ui.catFilter || catOf(t) === ui.catFilter) && (!q || t.desc.toLowerCase().includes(q) || itemHit(recOf[t.id])))
+    .filter(t => (!ui.catFilter || catOf(t) === ui.catFilter) && (!ui.acctFilter || srcOf(t) === ui.acctFilter) && (!q || t.desc.toLowerCase().includes(q) || itemHit(recOf[t.id])))
     .map(t => ({ t, r: recOf[t.id], date: t.date }));
   // Receipts whose Revolut payment isn't imported yet (or that were paid in cash) are listed on their own.
   const txIds = new Set(state.txs.map(t => t.id));
   state.receipts.filter(r => r.date.startsWith(ui.month) && !(r.txId && txIds.has(r.txId)))
-    .filter(r => (!ui.catFilter || ui.catFilter === 'Groceries') && (!q || 'lidl'.includes(q) || itemHit(r)))
+    .filter(r => !ui.acctFilter && (!ui.catFilter || ui.catFilter === 'Groceries') && (!q || 'lidl'.includes(q) || itemHit(r)))
     .forEach(r => rows.push({ r, date: r.date }));
   rows.sort((a, b) => b.date.localeCompare(a.date));
   let html = '', lastDate = '';
@@ -893,7 +926,7 @@ function renderTxList() {
       html += `<li class="rrow"><div><div class="desc">Lidl receipt</div><div class="meta">${rBtn}<span>Revolut payment not imported yet</span><button class="rbtn" data-cashreceipt="${esc(r.id)}">💵 Paid in cash</button></div></div><span class="amt muted">${esc(fmt(-r.total))}</span></li>`;
     } else {
       const c = catOf(t), foreign = t.currency !== BASE, huf = hufOf(t);
-      const mark = t.manual ? `<span>${t.pay === 'cash' ? '💵 cash' : 'paid another way'}</span>` : t.acct === 'kh' ? '<span class="acctbadge">K&amp;H</span>' : '';
+      const mark = t.manual ? `<span>${t.pay === 'cash' ? '💵 cash' : 'paid another way'}</span>` : t.acct === 'kh' ? '<span class="acctbadge">K&amp;H</span>' : hasAcct('kh') ? '<span class="acctbadge rev">Revolut</span>' : '';
       const ln = t.loan && loanById(t.loan);
       const loanChip = ln ? `<button class="rbtn" data-openloan="${esc(ln.id)}">🤝 ${t.loanPay ? (isLent(ln) ? `${esc(ln.person)} paid back` : `paid back ${esc(ln.person)}`) : (isLent(ln) ? `lent to ${esc(ln.person)}` : `borrowed from ${esc(ln.person)}`)}</button>` : '';
       html += `<li class="${kindOf(c) === 'ignore' || ln ? 'ignored' : ''}"><div>${t.manual && !ln ? `<button class="desc editlink" data-edit="${esc(t.id)}">${esc(t.desc)} <span class="muted">✎</span></button>` : `<div class="desc">${esc(t.desc)}</div>`}<div class="meta">${ln ? loanChip : catSelect(c, `data-id="${esc(t.id)}" aria-label="Category"`, 'catsel', true)}${mark}${rBtn}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}${spreadBtn(t)}${delBtn(t)}</div></div>
@@ -905,7 +938,7 @@ function renderTxList() {
   const txRows = rows.filter(x => x.t);
   const counted = t => { const k = kindOf(catOf(t)); return k && k !== 'ignore'; };
   const total = txRows.reduce((a, { t }) => a + (counted(t) ? (hufOf(t) || 0) : 0), 0);
-  const del = monthStats(ui.month).deleted.filter(t => !q || t.desc.toLowerCase().includes(q));
+  const del = monthStats(ui.month).deleted.filter(t => (!q || t.desc.toLowerCase().includes(q)) && (!ui.acctFilter || srcOf(t) === ui.acctFilter));
   $('#txList').innerHTML = (rows.length
     ? html + `<p class="hint">${txRows.length} transaction${txRows.length === 1 ? '' : 's'} · total ${esc(fmt(total))}</p>`
     : '<p class="muted" style="margin-top:.8rem">No matching transactions.</p>') + deletedHtml(del, true);
