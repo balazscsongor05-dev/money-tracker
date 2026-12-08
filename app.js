@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.12';
+const APP_VERSION = '1.13';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -1007,10 +1007,12 @@ function renderSettings(view) {
       <button style="width:100%;margin-top:.75rem" id="resetRules">Reset rules to defaults</button>
     </section>
     ${standalone ? '' : `<section class="card"><h2>Install on your iPhone</h2><ol class="steps"><li>Open this page in <b>Safari</b>.</li><li>Tap the <b>Share</b> button, then <b>Add to Home Screen</b>.</li><li>Open Money from your home screen. It works offline too.</li></ol></section>`}
-    <p class="muted small center">Money Tracker ${APP_VERSION}</p>`;
+    <p class="muted small center">Money Tracker ${APP_VERSION}</p>
+    <button id="updBtn" style="width:100%">Check for updates</button>`;
   wireActions(view);
   $('#backupBtn').onclick = backup;
   $('#viaBox').onchange = e => setIncomeVia(e.target.checked);
+  $('#updBtn').onclick = e => checkForUpdate(e.target);
   view.querySelectorAll('[data-ess]').forEach(b => b.onclick = () => {
     const c = b.dataset.ess, cur = essentials();
     state.essential = cur.includes(c) ? cur.filter(x => x !== c) : [...cur, c];
@@ -1372,5 +1374,40 @@ let resizeT; addEventListener('resize', () => { clearTimeout(resizeT); resizeT =
   addEventListener('online', () => { fxFailed.clear(); ensureRates(); });
   window.appReady = true;
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) setupUpdates();
 })();
+
+/* ---------- Updates ----------
+   Look for a new version on start and every time the app comes back to the screen. When one is installed, reload
+   (straight away if nothing is open, otherwise the next time the app is in the background). */
+let updReg = null, updPending = false;
+function setupUpdates() {
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { updReg = r; }).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) return; // first install: this page is already the newest
+    updPending = true; if ($('#updBtn') && $('#updBtn').disabled) location.reload(); else reloadIfIdle();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') { if (updPending) location.reload(); }
+    else if (updReg) updReg.update().catch(() => {});
+  });
+}
+const reloadIfIdle = () => { if ($('#sheet').hidden && !document.querySelector('input:focus, select:focus')) location.reload(); };
+// Settings → "Check for updates": ask the server directly, past every cache.
+async function checkForUpdate(btn) {
+  btn.disabled = true; btn.textContent = 'Checking…';
+  try {
+    const txt = await (await fetch('app.js?v=' + Date.now(), { cache: 'no-store' })).text();
+    const v = (txt.match(/APP_VERSION = '([^']+)'/) || [])[1];
+    if (v && v !== APP_VERSION) {
+      btn.textContent = `Updating to ${v}…`;
+      // The new version installs, takes over and the page reloads (controllerchange); if that doesn't come, reload anyway.
+      if (updReg) await updReg.update().catch(() => {});
+      setTimeout(() => location.reload(), 5000);
+      return;
+    }
+    toast(v ? `You have the newest version (${esc(APP_VERSION)}).` : "Couldn't check: are you online?", !v);
+  } catch (e) { toast("Couldn't check: are you online?", true); }
+  btn.disabled = false; btn.textContent = 'Check for updates';
+}
