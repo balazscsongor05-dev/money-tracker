@@ -207,12 +207,13 @@ function parseKhPdf(lines) {
     const ref = (d.match(/Ref\.:\s*(\S+)/) || [])[1] || '';
     // The day it happened: the card date in the details, otherwise the earlier of booking and value date.
     const when = khDate((d.match(/\d{4}\/\d{2}\/\d{2}/) || [])[0]) || [r.vdate, r.bdate].filter(Boolean).sort()[0];
-    let desc = ty, type = '', own = false;
+    let desc = ty, type = '', own = false, cardCur = null;
     if (/^Vásárlás/.test(ty)) {
       type = 'CARD_PAYMENT';
       const mm = d.match(/\d{4}\/\d{2}\/\d{2}\s+(.+?)(?:,[A-Z]{3}\b.*)?$/);
       desc = mm ? mm[1].replace(/\s+\/$/, '').replace(/\s+[\d.]+ HUF\/[A-Z]{3}$/, '').trim() : ty;
       if (/^revolut\b/i.test(desc)) own = true; // topping up your Revolut with the K&H card
+      else { const fx = d.match(/\s\d+(?:\.\d+)?\s(EUR|USD|GBP|CHF|CZK|PLN)\s\d+\sHUF/); if (fx) cardCur = fx[1]; }
     } else if (/Pénzküldés/.test(ty)) {
       type = 'TRANSFER';
       const mm = d.match(/^\S+\s+(.+?)\s+\d+ [A-Z]{3}\b/); desc = mm ? mm[1] : ty;
@@ -225,7 +226,7 @@ function parseKhPdf(lines) {
       const note = (d.match(/Közl\.:\s*(.+?)(?:\s+Tr\. azon\.:|$)/) || [])[1];
       desc = (mm ? mm[1].replace(/,$/, '') : ty) + (note ? ' – ' + note : '');
     }
-    res.txs.push({ date: when, bdate: r.bdate, desc: desc || ty, amount: r.amount, bal, currency: cur, type, ref, own });
+    res.txs.push({ date: when, bdate: r.bdate, desc: desc || ty, amount: r.amount, bal, currency: cur, type, ref, own, ...(cardCur ? { cardCur } : {}) });
   }
   const close = res.balances.find(b => b.kind === 'close');
   res.checked = !!(close && bal != null && Math.abs(bal - close.amount) < 0.01);

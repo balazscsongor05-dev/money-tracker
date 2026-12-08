@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.8';
+const APP_VERSION = '1.9';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -643,6 +643,7 @@ function renderOverview(view) {
 
   view.innerHTML = `
     ${ovSwitch()}
+    ${reportButtonsHtml(ui.month, ui.month.slice(0, 4))}
     ${viaQuestionHtml()}
     <p class="summary">${sum}</p>
     <div class="tiles">
@@ -665,6 +666,7 @@ function renderOverview(view) {
     <section class="card"><h2>Biggest expenses</h2>${top.length ? '<ul class="list">' + top.map(t => `<li><div><div class="desc">${esc(t.desc)}</div><div class="meta">${esc(dayLabel(t.date))} · ${esc(catOf(t))}${t.currency !== BASE ? ` · ${esc(fmt(-t.amount, t.currency))}` : ''}</div></div><span class="amt">${esc(fmt(-hufOf(t)))}</span></li>`).join('') + '</ul>' : '<p class="muted">None.</p>'}</section>`;
   categoryChart($('#catChart'), s);
   wireOvSwitch(view);
+  wireReportButtons(view);
   view.querySelectorAll('[data-via]').forEach(b => b.onclick = () => setIncomeVia(b.dataset.via === 'yes'));
   wireLoanRows(view);
   renderGroceries($('#groceries'));
@@ -846,6 +848,11 @@ function renderSettings(view) {
       <button class="primary" style="width:100%" data-action="receipt">Add Lidl receipt</button>
     </section>
     <section class="card">
+      <h2>Essential costs</h2>
+      <p class="muted small">Reports never suggest cutting these (rent, bills, tuition…). Tap to switch.</p>
+      <div class="chips" id="essChips">${state.categories.filter(c => c.kind === 'expense').map(c => `<button type="button" class="chipbtn${isEssential(c.name) ? ' on' : ''}" data-ess="${esc(c.name)}">${esc(c.name)}</button>`).join('')}</div>
+    </section>
+    <section class="card">
       <h2>Your income</h2>
       <label class="switchrow"><input type="checkbox" id="viaBox" ${state.incomeVia ? 'checked' : ''}><span>My income arrives at another bank (e.g. K&amp;H) and I move it to Revolut</span></label>
       <p class="muted small">When on, top-ups and transfers from your own name count as income (“${esc(VIA)}”), and money you send back to yourself takes it off. When off, they're not counted.</p>
@@ -876,6 +883,11 @@ function renderSettings(view) {
   wireActions(view);
   $('#backupBtn').onclick = backup;
   $('#viaBox').onchange = e => setIncomeVia(e.target.checked);
+  view.querySelectorAll('[data-ess]').forEach(b => b.onclick = () => {
+    const c = b.dataset.ess, cur = essentials();
+    state.essential = cur.includes(c) ? cur.filter(x => x !== c) : [...cur, c];
+    b.classList.toggle('on'); save();
+  });
   $('#restoreBtn').onclick = () => $('#restoreFile').click();
   $('#clearBtn').onclick = () => {
     if (!state.txs.length && !state.receipts.length) return toast('There are no transactions to delete.');

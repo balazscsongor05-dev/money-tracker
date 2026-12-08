@@ -62,6 +62,7 @@ function renderPL(view) {
     return `<tr class="pl-${r.kind}"><th>${esc(r.label)}</th>${r.values.map((v, i) => cell(r, v, i)).join('')}${cell(r, r.total)}${cell(r, avg)}</tr>`;
   }).join('');
   view.innerHTML = `${ovSwitch()}
+    ${reportButtonsHtml(ui.month && ui.month.startsWith(ui.plYear) ? ui.month : d.ms[d.ms.length - 1] || ui.plYear + '-12', ui.plYear)}
     <p class="muted small">${esc(d.year)}, in forints. Tap a number to see its transactions. Swipe the table sideways.</p>
     <div class="card plcard"><div class="plwrap" id="plwrap"><table class="pl">
       <thead><tr><th></th>${d.ms.map(m => `<th class="num">${esc(monthLabel(m, 'short'))}${m === now ? '*' : ''}</th>`).join('')}<th class="num">Total</th><th class="num">Avg</th></tr></thead>
@@ -69,6 +70,7 @@ function renderPL(view) {
     ${d.ms.includes(now) ? '<p class="hint">* This month isn\'t over yet; it\'s included in the total and the average.</p>' : ''}
     <button style="width:100%;margin-top:.75rem" id="plShare">Share as a spreadsheet (CSV)</button>`;
   wireOvSwitch(view);
+  wireReportButtons(view);
   const wrap = $('#plwrap'); wrap.scrollLeft = wrap.scrollWidth; // latest months, total and average in view
   view.querySelectorAll('td[data-m]').forEach(td => td.onclick = () => {
     ui.month = td.dataset.m; ui.catFilter = td.dataset.c; ui.search = ''; location.hash = '#transactions';
