@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.10';
+const APP_VERSION = '1.11';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -444,13 +444,13 @@ function cashAllocation() {
 // Totals in HUF. Net = income − spending; money moved into investments is part of what you kept (shown as `inv`).
 function monthStats(m) {
   const all = state.txs.filter(t => t.date.startsWith(m)), txs = all.filter(t => !t.excluded);
+  const counted = txs.filter(t => !t.spread).map(t => ({ t, v: hufOf(t) })).concat(spreadIn(m));
   const alloc = cashAllocation();
   let inc = 0, sp = 0, inv = 0, unconv = 0, withdrawn = 0, itemised = 0, covered = 0, fromEarlier = 0, spentLater = 0;
   const byCat = {}, counts = {}, incByCat = {};
-  for (const t of txs) {
+  for (const { t, v } of counted) {
     const c = catOf(t), k = kindOf(c);
     if (k === 'ignore' || !k) continue;
-    const v = hufOf(t);
     if (v == null) { unconv++; continue; }
     if (k === 'income') { inc += v; incByCat[c] = (incByCat[c] || 0) + v; }
     else if (k === 'invest') inv -= v;
@@ -468,7 +468,7 @@ function monthStats(m) {
   if (fg.inc) { inc += fg.inc; incByCat['Other income'] = (incByCat['Other income'] || 0) + fg.inc; }
   const cash = { withdrawn: round2(withdrawn), itemised: round2(itemised), rest: round2(withdrawn - covered),
     fromEarlier: round2(fromEarlier), spentLater: round2(spentLater) };
-  return { txs, deleted: all.filter(t => t.excluded), inc: round2(inc), sp: round2(sp), inv: round2(inv), net: round2(inc - sp), byCat, incByCat, counts, unconv, cash, has: txs.length > 0 };
+  return { txs, counted, deleted: all.filter(t => t.excluded), inc: round2(inc), sp: round2(sp), inv: round2(inv), net: round2(inc - sp), byCat, incByCat, counts, unconv, cash, has: txs.length > 0 || counted.length > 0 };
 }
 
 /* ---------- Chart geometry ---------- */
@@ -639,9 +639,9 @@ function renderOverview(view) {
   const now = new Date(), curM = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
   if (ui.month === curM) sum += ' <span class="muted">This month isn\'t over yet.</span>';
   if (s.unconv) sum += ` <span class="muted">${s.unconv} transaction${s.unconv === 1 ? '' : 's'} in other currencies ${s.unconv === 1 ? 'isn\'t' : 'aren\'t'} counted yet: exchange rates need an internet connection.</span>`;
-  const top = s.txs.filter(t => !t.loan && kindOf(catOf(t)) === 'expense' && hufOf(t) < 0).sort((a, b) => hufOf(a) - hufOf(b)).slice(0, 5);
-  const topIn = s.txs.filter(t => !t.loan && kindOf(catOf(t)) === 'income' && hufOf(t) > 0).sort((a, b) => hufOf(b) - hufOf(a)).slice(0, 5);
-  const ovRow = t => `<li><div><div class="desc">${esc(t.desc)}</div><div class="meta"><span>${esc(dayLabel(t.date))} · ${esc(catOf(t))}${t.currency !== BASE ? ` · ${esc(fmt(Math.abs(t.amount), t.currency))}` : ''}</span>${delBtn(t)}</div></div><span class="amt ${hufOf(t) > 0 ? 'pos' : ''}">${hufOf(t) > 0 ? '+' : ''}${esc(fmt(Math.abs(hufOf(t))))}</span></li>`;
+  const top = s.counted.filter(({ t, v }) => !t.loan && kindOf(catOf(t)) === 'expense' && v < 0).sort((a, b) => a.v - b.v).slice(0, 5);
+  const topIn = s.counted.filter(({ t, v }) => !t.loan && kindOf(catOf(t)) === 'income' && v > 0).sort((a, b) => b.v - a.v).slice(0, 5);
+  const ovRow = ({ t, v }) => `<li><div><div class="desc">${esc(t.desc)}</div><div class="meta"><span>${t.spread ? `share of ${esc(fmt(-hufOf(t)))} paid ${esc(dayText(t.date))}` : esc(dayLabel(t.date))} · ${esc(catOf(t))}${t.currency !== BASE && !t.spread ? ` · ${esc(fmt(Math.abs(t.amount), t.currency))}` : ''}</span>${t.spread ? spreadBtn(t) : delBtn(t)}</div></div><span class="amt ${v > 0 ? 'pos' : ''}">${v > 0 ? '+' : ''}${esc(fmt(Math.abs(v)))}</span></li>`;
 
   view.innerHTML = `
     ${ovSwitch()}
@@ -675,6 +675,7 @@ function renderOverview(view) {
   view.querySelectorAll('[data-via]').forEach(b => b.onclick = () => setIncomeVia(b.dataset.via === 'yes'));
   wireLoanRows(view);
   wireDeleteButtons(view);
+  wireSpreadButtons(view);
   renderGroceries($('#groceries'));
   trendChart($('#trendChart'), $('#trendDetail'), $('#trendTable'));
 }
@@ -706,6 +707,61 @@ function wireDeleteButtons(root) {
     const t = state.txs.find(x => x.id === b.dataset.restore); if (!t) return;
     delete t.excluded; save(); render(); toast(`Restored “${esc(t.desc)}”: it counts again.`);
   });
+}
+
+/* ---------- Spreading a cost over months ----------
+   A payment that covers many months (a yearly gym pass) counts an equal share in each month you pick, in its
+   category. In Wealth the part not used up yet shows as "Paid in advance", so net worth doesn't drop all at once. */
+const spreadMonths = sp => { const out = []; for (let m = sp.from; m <= sp.to && out.length < 120; m = addMonths(m, 1)) out.push(m); return out; };
+const canSpread = t => !t.loan && !t.excluded && !(t.manual && t.pay === 'cash') && catOf(t) !== CASH && kindOf(catOf(t)) === 'expense' && t.amount < 0;
+function spreadIn(m) {
+  const out = [];
+  for (const t of state.txs) {
+    if (!t.spread || t.excluded || m < t.spread.from || m > t.spread.to) continue;
+    const v = hufOf(t);
+    out.push({ t, v: v == null ? null : round2(v / spreadMonths(t.spread).length) });
+  }
+  return out;
+}
+const spreadBtn = t => {
+  if (t.spread) { const n = spreadMonths(t.spread).length, v = hufOf(t); return `<button class="rbtn spreadbtn on" data-spread="${esc(t.id)}">↔ ${n} months${v != null ? ` · ${esc(fmt(-v / n))}/month` : ''}</button>`; }
+  return canSpread(t) && -(hufOf(t) || 0) >= 10000 ? `<button class="rbtn spreadbtn" data-spread="${esc(t.id)}" aria-label="Spread ${esc(t.desc)} over months">↔ Spread</button>` : '';
+};
+function wireSpreadButtons(root) {
+  root.querySelectorAll('[data-spread]').forEach(b => b.onclick = () => openSpreadForm(state.txs.find(x => x.id === b.dataset.spread)));
+}
+function openSpreadForm(t) {
+  if (!t) return;
+  const m0 = t.date.slice(0, 7), cur = t.spread || { from: m0, to: addMonths(m0, 11) }, total = -(hufOf(t) || 0);
+  sheet.show(`
+    <h2>Spread this cost</h2>
+    <p class="small"><b>${esc(t.desc)}</b> · ${esc(fmt(total))} · paid ${esc(dayText(t.date))}</p>
+    <p class="muted small">For something that covers many months, like a yearly pass. Each month gets an equal share in ${esc(catOf(t))}. Pick the last month it covers: a pass valid until 1 December 2027 covers up to November 2027.</p>
+    <div class="row2">
+      <label class="small">First month<input type="month" id="spFrom" class="field" value="${esc(cur.from)}"></label>
+      <label class="small">Last month<input type="month" id="spTo" class="field" value="${esc(cur.to)}"></label>
+    </div>
+    <p class="summary" id="spPreview" style="margin:.8rem 0"></p>
+    <div class="row2 sticky-actions"><button id="spCancel">${t.spread ? 'Stop spreading' : 'Cancel'}</button><button class="primary" id="spSave">Save</button></div>`);
+  const read = () => ({ from: $('#spFrom').value, to: $('#spTo').value });
+  const preview = () => {
+    const sp = read(), ok = /^\d{4}-\d{2}$/.test(sp.from) && /^\d{4}-\d{2}$/.test(sp.to) && sp.to >= sp.from;
+    $('#spPreview').innerHTML = ok ? (() => { const ms = spreadMonths(sp); return `<b>${ms.length} months</b> × <b>${esc(fmt(total / ms.length))}</b>, from ${esc(monthLabel(sp.from))} to ${esc(monthLabel(sp.to))}.`; })() : '<span class="muted">The last month must be the same as or after the first.</span>';
+    return ok;
+  };
+  $('#spFrom').oninput = $('#spTo').oninput = preview; preview();
+  $('#spCancel').onclick = () => {
+    if (t.spread) { delete t.spread; save(); render(); toast(`“${esc(t.desc)}” counts in full in ${esc(monthLabel(m0))} again.`); }
+    sheet.hide();
+  };
+  $('#spSave').onclick = () => {
+    if (!preview()) return;
+    const sp = read();
+    if (sp.from === sp.to && sp.from === m0) delete t.spread; else t.spread = sp;
+    save(); sheet.hide(); render();
+    const n = spreadMonths(sp).length;
+    toast(n > 1 ? `Spread over ${n} months: ${esc(fmt(total / n))} a month in ${esc(catOf(t))}.` : 'Saved.');
+  };
 }
 
 /* ---------- Groceries by product (from Lidl receipts) ---------- */
@@ -811,7 +867,7 @@ function renderTxList() {
       const mark = t.manual ? `<span>${t.pay === 'cash' ? '💵 cash' : 'paid another way'}</span>` : t.acct === 'kh' ? '<span class="acctbadge">K&amp;H</span>' : '';
       const ln = t.loan && loanById(t.loan);
       const loanChip = ln ? `<button class="rbtn" data-openloan="${esc(ln.id)}">🤝 ${t.loanPay ? (isLent(ln) ? `${esc(ln.person)} paid back` : `paid back ${esc(ln.person)}`) : (isLent(ln) ? `lent to ${esc(ln.person)}` : `borrowed from ${esc(ln.person)}`)}</button>` : '';
-      html += `<li class="${kindOf(c) === 'ignore' || ln ? 'ignored' : ''}"><div>${t.manual && !ln ? `<button class="desc editlink" data-edit="${esc(t.id)}">${esc(t.desc)} <span class="muted">✎</span></button>` : `<div class="desc">${esc(t.desc)}</div>`}<div class="meta">${ln ? loanChip : catSelect(c, `data-id="${esc(t.id)}" aria-label="Category"`, 'catsel', true)}${mark}${rBtn}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}${delBtn(t)}</div></div>
+      html += `<li class="${kindOf(c) === 'ignore' || ln ? 'ignored' : ''}"><div>${t.manual && !ln ? `<button class="desc editlink" data-edit="${esc(t.id)}">${esc(t.desc)} <span class="muted">✎</span></button>` : `<div class="desc">${esc(t.desc)}</div>`}<div class="meta">${ln ? loanChip : catSelect(c, `data-id="${esc(t.id)}" aria-label="Category"`, 'catsel', true)}${mark}${rBtn}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}${spreadBtn(t)}${delBtn(t)}</div></div>
         <span class="amt ${t.amount > 0 ? 'pos' : ''}">${t.amount > 0 ? '+' : ''}${esc(fmt(t.amount, t.currency))}</span></li>`;
     }
     if (open) html += `<li class="rdetail">${receiptItemsHtml(r)}</li>`;
@@ -825,6 +881,7 @@ function renderTxList() {
     ? html + `<p class="hint">${txRows.length} transaction${txRows.length === 1 ? '' : 's'} · total ${esc(fmt(total))}</p>`
     : '<p class="muted" style="margin-top:.8rem">No matching transactions.</p>') + deletedHtml(del, true);
   wireDeleteButtons($('#txList'));
+  wireSpreadButtons($('#txList'));
   $('#txList').querySelectorAll('[data-toggle]').forEach(b => b.onclick = () => {
     ui.openReceipt = ui.openReceipt === b.dataset.toggle ? null : b.dataset.toggle; renderTxList();
   });

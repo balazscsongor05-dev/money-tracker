@@ -244,3 +244,6 @@ table.pl { margin: 0; font-size: .82rem; border-collapse: separate; border-spaci
 .delbtn { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, transparent); }
 details.deleted { margin-top: .9rem; border-top: 1px solid var(--border); padding-top: .6rem; }
 details.deleted summary { color: var(--muted); font-size: .9rem; cursor: pointer; }
+.spreadbtn.on { background: color-mix(in srgb, var(--series-1) 12%, transparent); border-color: color-mix(in srgb, var(--series-1) 40%, transparent); color: var(--series-1); }
+.row2 label { min-width: 0; }
+.row2 input[type="month"] { width: 100%; min-width: 0; box-sizing: border-box; }

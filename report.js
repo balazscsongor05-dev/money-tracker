@@ -52,7 +52,7 @@ function reportMonths(kind, key) {
   for (let i = 1; i <= 12; i++) { const m = `${key}-${String(i).padStart(2, '0')}`; if (m <= now) out.push(m); }
   return out;
 }
-const spendTxs = ms => ms.flatMap(m => monthStats(m).txs).filter(t => !t.loan && kindOf(catOf(t)) === 'expense').map(t => ({ t, v: -(hufOf(t) || 0) })).filter(x => x.v);
+const spendTxs = ms => ms.flatMap(m => monthStats(m).counted).filter(({ t }) => !t.loan && kindOf(catOf(t)) === 'expense').map(({ t, v }) => ({ t, v: -(v || 0) })).filter(x => x.v);
 
 function analyse(kind, key) {
   const ms = reportMonths(kind, key), stats = ms.map(monthStats);

@@ -69,6 +69,18 @@ function bankAt(d, acct = 'revolut') {
   return known ? { v: total, asOf, missing } : (missing ? { v: null, missing } : null);
 }
 
+/* ---------- Paid in advance: the not-yet-used part of costs spread over months ---------- */
+function prepaidAt(d) {
+  const md = d.slice(0, 7); let v = 0;
+  for (const t of state.txs) {
+    if (!t.spread || t.excluded || t.date > d) continue;
+    const ms = spreadMonths(t.spread), h = hufOf(t);
+    if (h == null) continue;
+    v += -h * ms.filter(m => m > md).length / ms.length;
+  }
+  return round2(v);
+}
+
 /* ---------- Savings vaults ---------- */
 function savingsFlows() {
   const out = [];
@@ -156,6 +168,8 @@ function balanceSheet(d) {
   }
   const loose = anchoredAt([], inv.loose, d, true);
   if (loose && loose.v) rows.push({ key: 'invest', side: 'a', label: state.items.some(i => i.type === 'invest') ? 'Other investments (put in)' : 'Investments (put in)', ...loose });
+  const pre = prepaidAt(d);
+  if (pre) rows.push({ key: 'prepaid', side: 'a', label: 'Paid in advance', v: pre });
   const ln = loansAt(d);
   if (ln.lent || state.loans.some(isLent)) rows.push({ key: 'lent', side: 'a', label: 'Owed to me', v: ln.lent });
   for (const it of state.items.filter(i => i.type === 'asset')) rows.push({ key: it.id, item: it, side: 'a', label: it.name, ...(itemAt(it, d) || { v: null }) });
@@ -180,6 +194,7 @@ const asOfText = r => {
   if (r.key === 'cash') return r.asOf ? `counted ${dayLabel(r.asOf)}${Math.round(r.since) ? `, ${r.since > 0 ? '+' : '−'}${fmt(Math.abs(r.since))} since` : ''}` : 'tap to count your wallet';
   if (r.key === 'lent' || r.key === 'owe') return 'open loans';
   if (r.key === 'invest') return 'money put in, not its value';
+  if (r.key === 'prepaid') return 'spread costs not used up yet';
   if (r.est) return 'from your transfers; tap to enter the balance';
   if (!r.asOf) return 'tap to enter';
   const s = r.since && Math.round(r.since) ? `, ${r.since > 0 ? '+' : '−'}${fmt(Math.abs(r.since))} ${r.key === 'savings' ? 'moved' : 'put in'} since` : '';
@@ -226,6 +241,7 @@ function renderWealth(view) {
     else if (k === 'bank:kh') toast(r.asOf ? `Your K&amp;H balance on ${esc(dayLabel(r.asOf))}, from your last K&amp;H statement. Import a newer one to update it.` : 'Import a K&amp;H statement (PDF) to see your balance.');
     else if (k === 'bank') toast(r.asOf ? `Your Revolut balance after your last imported transaction (${esc(dayLabel(r.asOf))}). Import a newer statement to update it.` : 'Import a Revolut statement (PDF, or CSV from the Excel option) to see your balance.');
     else if (k === 'invest') openItemForm(null, 'invest');
+    else if (k === 'prepaid') toast(`Payments you spread over months (${state.txs.filter(t => t.spread && !t.excluded).map(t => esc(t.desc)).join(', ')}): the part for the months still to come.`);
     else if (r && r.item) openItemForm(r.item);
   });
 }
