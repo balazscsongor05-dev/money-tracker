@@ -1,9 +1,10 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.6';
+const APP_VERSION = '1.7';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
+const VIA = 'Income via my bank'; // money moved in from your own other bank account, when your income arrives there
 
 // Kinds: expense = spending, income, invest = money put into (or taken out of) investments, ignore = own money moving.
 const KIND_LABEL = { expense: 'Spending', income: 'Income', invest: 'Investing', ignore: 'Not counted' };
@@ -11,7 +12,7 @@ const DEFAULT_CATEGORIES = [
   ['Groceries', 'expense'], ['Eating out', 'expense'], ['Transport', 'expense'], ['Shopping', 'expense'],
   ['Bills & utilities', 'expense'], ['Subscriptions', 'expense'], ['Health & beauty', 'expense'],
   ['Travel', 'expense'], ['Entertainment', 'expense'], ['Cash', 'expense'], ['Transfers out', 'expense'], ['Other', 'expense'],
-  ['Salary', 'income'], ['Interest', 'income'], ['Transfers in', 'income'], ['Refunds', 'income'], ['Other income', 'income'],
+  ['Salary', 'income'], [VIA, 'income'], ['Interest', 'income'], ['Transfers in', 'income'], ['Refunds', 'income'], ['Other income', 'income'],
   ['Investments', 'invest'],
   ['Savings', 'ignore'], ['Top-ups', 'ignore'], [IGN, 'ignore']
 ].map(([name, kind]) => ({ name, kind }));
@@ -67,7 +68,7 @@ const idb = (() => {
 
 function freshState() {
   return { version: 4, txs: [], rules: DEFAULT_RULES.map(r => ({ ...r })), categories: DEFAULT_CATEGORIES.map(c => ({ ...c })), fx: {}, receipts: [], productRules: {}, loans: [],
-    savings: [], wallet: [], items: [], bankSnaps: [], owner: null };
+    savings: [], wallet: [], items: [], bankSnaps: [], owner: null, incomeVia: null };
 }
 function migrate(s) {
   if (!s || !Array.isArray(s.txs)) return freshState();
@@ -94,7 +95,11 @@ function migrate(s) {
     for (const r of s.rules) if (r.cat === IGN && ['pocket', 'savings vault', 'to savings', 'from savings'].includes(r.kw)) r.cat = 'Savings';
     for (const r of DEFAULT_RULES) if (!s.rules.some(x => x.kw === r.kw)) s.rules.push({ ...r });
   }
-  s.version = 4;
+  if (s.version < 5) { // 1.7: income that arrives at another bank and is moved to Revolut
+    for (const c of DEFAULT_CATEGORIES) if (!s.categories.some(x => x.name === c.name)) s.categories.push({ ...c });
+    if (!('incomeVia' in s)) s.incomeVia = null;
+  }
+  s.version = 5;
   return s;
 }
 let state = freshState();
@@ -128,8 +133,11 @@ function catOf(t) {
   if (t.cat && kindOf(t.cat)) return t.cat;
   if (t.acct === 'savings') return kindOf('Interest') ? 'Interest' : 'Other income'; // interest paid into a vault
   if (t.type === 'EXCHANGE' && kindOf(IGN)) return IGN;
-  // Money moving between your own accounts (the name on your statement) is neither spending nor income.
-  if (state.owner && kindOf(IGN) && nameIn(t.desc, state.owner)) return IGN;
+  // Money moving between your own accounts (top-ups, transfers in your own name). If your income arrives at your
+  // other bank and you move it here, money in from there is your income (and money sent back takes it off).
+  const own = state.owner && nameIn(t.desc, state.owner);
+  if ((own || t.type === 'TOPUP') && state.incomeVia && kindOf(VIA)) return VIA;
+  if (own && kindOf(IGN)) return IGN;
   for (const r of state.rules) if (kwMatch(t.desc, r.kw) && kindOf(r.cat)) return r.cat;
   const pick = (...names) => names.find(kindOf) || (t.amount > 0 ? 'Other income' : 'Other');
   switch (t.type) {
@@ -569,6 +577,21 @@ function deltaHtml(cur, prev, upIsGood, prevLabel, asPoints) {
   return `<div class="delta ${good ? 'good' : 'bad'}">${up ? '▲' : '▼'} ${txt} vs ${esc(prevLabel)}</div>`;
 }
 
+// Asked once, when there are top-ups or transfers from your own name: is that where your income comes from?
+const ownMoves = () => state.txs.filter(t => !t.manual && (t.type === 'TOPUP' || (state.owner && nameIn(t.desc, state.owner))));
+function viaQuestionHtml() {
+  if (state.incomeVia != null) return '';
+  const n = ownMoves().filter(t => t.amount > 0).length;
+  if (!n) return '';
+  return `<section class="card ask"><h2>Where does your income arrive?</h2>
+    <p class="small">You have ${n} top-up${n === 1 ? '' : 's'} or transfer${n === 1 ? '' : 's'} from your own account. If your salary arrives at another bank and you move it to Revolut, the app can count that money as your income (and money you send back takes it off).</p>
+    <div class="row2"><button data-via="no">No, ignore them</button><button class="primary" data-via="yes">Yes, count as income</button></div></section>`;
+}
+function setIncomeVia(on) {
+  state.incomeVia = on; save(); render();
+  toast(on ? `Money from your own bank now counts as income (category “${esc(VIA)}”). You can change this in Settings.` : 'Top-ups and your own transfers stay not counted. You can change this in Settings.');
+}
+
 function renderOverview(view) {
   if (!state.txs.length && !state.receipts.length) { view.innerHTML = emptyState(); wireActions(view); return; }
   if (ui.ov === 'pl') { renderPL(view); return; }
@@ -592,6 +615,7 @@ function renderOverview(view) {
 
   view.innerHTML = `
     ${ovSwitch()}
+    ${viaQuestionHtml()}
     <p class="summary">${sum}</p>
     <div class="tiles">
       <div class="tile"><div class="label">Income</div><div class="value">${esc(fmt(s.inc))}</div>${deltaHtml(s.inc, p.has ? p.inc : null, true, prevLabel)}</div>
@@ -613,6 +637,7 @@ function renderOverview(view) {
     <section class="card"><h2>Biggest expenses</h2>${top.length ? '<ul class="list">' + top.map(t => `<li><div><div class="desc">${esc(t.desc)}</div><div class="meta">${esc(dayLabel(t.date))} · ${esc(catOf(t))}${t.currency !== BASE ? ` · ${esc(fmt(-t.amount, t.currency))}` : ''}</div></div><span class="amt">${esc(fmt(-hufOf(t)))}</span></li>`).join('') + '</ul>' : '<p class="muted">None.</p>'}</section>`;
   categoryChart($('#catChart'), s);
   wireOvSwitch(view);
+  view.querySelectorAll('[data-via]').forEach(b => b.onclick = () => setIncomeVia(b.dataset.via === 'yes'));
   wireLoanRows(view);
   renderGroceries($('#groceries'));
   trendChart($('#trendChart'), $('#trendDetail'), $('#trendTable'));
@@ -791,6 +816,11 @@ function renderSettings(view) {
       <p class="muted small">${state.receipts.length} receipt${state.receipts.length === 1 ? '' : 's'} saved. Pictures are read on this phone and are not kept.</p>
       <button class="primary" style="width:100%" data-action="receipt">Add Lidl receipt</button>
     </section>
+    <section class="card">
+      <h2>Your income</h2>
+      <label class="switchrow"><input type="checkbox" id="viaBox" ${state.incomeVia ? 'checked' : ''}><span>My income arrives at another bank (e.g. K&amp;H) and I move it to Revolut</span></label>
+      <p class="muted small">When on, top-ups and transfers from your own name count as income (“${esc(VIA)}”), and money you send back to yourself takes it off. When off, they're not counted.</p>
+    </section>
     ${curs.some(c => c !== BASE) ? `<section class="card"><h2>Other currencies</h2><p class="muted small">You have transactions in ${esc(curs.filter(c => c !== BASE).join(', '))}. They're converted to forints with the European Central Bank's rate for that day, fetched from frankfurter.dev (only currency codes and dates are sent). Currency exchanges inside Revolut are not counted.</p></section>` : ''}
     <section class="card">
       <h2>Your data</h2>
@@ -816,6 +846,7 @@ function renderSettings(view) {
     <p class="muted small center">Money Tracker ${APP_VERSION}</p>`;
   wireActions(view);
   $('#backupBtn').onclick = backup;
+  $('#viaBox').onchange = e => setIncomeVia(e.target.checked);
   $('#restoreBtn').onclick = () => $('#restoreFile').click();
   $('#clearBtn').onclick = () => {
     if (!state.txs.length && !state.receipts.length) return toast('There are no transactions to delete.');

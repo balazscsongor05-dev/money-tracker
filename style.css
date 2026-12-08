@@ -232,3 +232,7 @@ table.pl { margin: 0; font-size: .82rem; border-collapse: separate; border-spaci
 .bslist b { white-space: nowrap; }
 .bstotal { font-weight: 650; }
 .bsnet { display: flex; justify-content: space-between; margin-top: .9rem; padding-top: .75rem; border-top: 2px solid var(--axis); font-weight: 750; font-size: 1.1rem; }
+.ask { border: 1.5px solid var(--series-1); }
+.ask p { margin: .25rem 0 .8rem; }
+.switchrow { display: flex; gap: .6rem; align-items: flex-start; font-weight: 500; }
+.switchrow input { width: 1.25rem; height: 1.25rem; margin-top: .1rem; flex: none; }

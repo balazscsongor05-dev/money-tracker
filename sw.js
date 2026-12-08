@@ -1,6 +1,6 @@
 // Offline support: network first (so updates arrive), cached copy when offline.
 // The receipt reader in ocr/ and the PDF reader in pdf/ are cached the first time they're used (not on install: they're big).
-const CACHE = 'money-v7';
+const CACHE = 'money-v8';
 const FILES = ['./', './index.html', './style.css', './receipt.js', './loans.js', './pl.js', './pdfimport.js', './wealth.js', './app.js', './manifest.webmanifest',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 
