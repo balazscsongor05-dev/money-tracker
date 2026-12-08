@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.16';
+const APP_VERSION = '1.17';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -656,6 +656,7 @@ function renderOverview(view) {
       <div class="tile"><div class="label">Savings rate</div><div class="value">${rate != null ? pct(rate) : '–'}</div>${rate != null ? deltaHtml(rate, prate, true, prevLabel, true) : '<div class="delta">No income</div>'}</div>
     </div>
     ${byAccountHtml(s)}
+    ${sortCardHtml(ui.month)}
     <section class="card"><h2>Spending by category</h2><div class="chart" id="catChart"></div><p class="hint">Tap a category to see its transactions.</p></section>
     ${loansCardHtml()}
     ${s.cash.withdrawn > 0 || s.cash.itemised > 0 ? cashCardHtml(s.cash) : ''}
@@ -678,6 +679,7 @@ function renderOverview(view) {
   wireLoanRows(view);
   wireDeleteButtons(view);
   wireSpreadButtons(view);
+  wireSortButtons(view);
   view.querySelectorAll('[data-acctgo]').forEach(r => r.onclick = () => { ui.acctFilter = r.dataset.acctgo; ui.catFilter = null; ui.search = ''; location.hash = '#transactions'; });
   renderGroceries($('#groceries'));
   trendChart($('#trendChart'), $('#trendDetail'), $('#trendTable'));
@@ -860,10 +862,12 @@ function renderTransactions(view) {
     ${ui.catFilter ? `<span class="chip">${esc(ui.catFilter)}<button id="clearCat" aria-label="Show all categories">✕</button></span>` : ''}
     <div class="row2 addrow"><button data-action="expense">💵 Cash expense</button><button data-action="receipt">🧾 Lidl receipt</button></div>
     ${acctChipsHtml()}
+    ${(n => (n ? `<button class="sortbtn" data-sortgo="${esc(ui.month)}">🗂 Sort ${n} without a category</button>` : ''))(unsortedIn(ui.month).length)}
     <input type="search" id="search" placeholder="Search this month" value="${esc(ui.search)}">
     <div class="card" style="margin-top:.75rem;padding-top:.2rem" id="txList"></div>`;
   if ($('#clearCat')) $('#clearCat').onclick = () => { ui.catFilter = null; render(); };
   $('#search').oninput = e => { ui.search = e.target.value; renderTxList(); };
+  wireSortButtons(view);
   view.querySelectorAll('[data-acctf]').forEach(b => b.onclick = () => { ui.acctFilter = b.dataset.acctf || null; render(); });
   wireActions(view);
   renderTxList();
@@ -1032,7 +1036,7 @@ function renderSettings(view) {
     </section>
     <section class="card rules">
       <h2>Category rules</h2>
-      <p class="muted small">A transaction goes into the category of the first rule whose keyword is in its description. Changing a category in Transactions adds a rule for you. Managing your own categories comes in the next update.</p>
+      <p class="muted small">A transaction goes into the category of the first rule whose keyword is in its description. Changing a category in Transactions, or sorting with “Sort them”, adds a rule for you. New categories can be made while sorting.</p>
       <form id="ruleForm" class="stack">
         <input type="text" id="ruleKw" placeholder="Keyword, e.g. lidl" autocomplete="off" autocapitalize="none" required>
         ${catSelect('Groceries', 'id="ruleCat"', 'field')}
