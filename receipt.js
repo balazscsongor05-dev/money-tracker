@@ -146,7 +146,10 @@ function parseLidl(text) {
   // Items: between the header and the subtotal.
   let started = false, pendingQty = null;
   const startIdx = lines.findIndex(l => /ertekesitesi|adougyi/.test(norm(l)));
-  const itemRe = new RegExp(`^\\s*(.*?[A-Za-zÀ-ž].*?)\\s{2,}(${AMOUNT})(?:\\s+[A-Za-z0-9]{1,5})?\\s*$`);
+  const itemRe = new RegExp(`^\\s*(.*?[A-Za-zÀ-ž].*?)\\s{2,}(${AMOUNT})(?:\\s*[A-Za-z][A-Za-z0-9]{0,4}|\\s+[A-Za-z0-9]{1,5})?\\s*$`);
+  // When the reader squeezes the gap to one space ("JÉGSALÁTA 499 C"), the tax letter after the price still marks the line.
+  const itemRe1 = new RegExp(`^\\s*(.*?[A-Za-zÀ-ž]{2}.*?)\\s(${AMOUNT})\\s*[A-Za-z][A-Za-z0-9]{0,4}\\s*$`);
+  res.skipped = [];
   // e.g. "2,000 db * 1 099,00 Ft /db" or "0,396 kg * 929,00 Ft /kg" – belongs to the item on the NEXT line.
   const qtyRe = /^\s*([\d][\d.,\s]*?)\s*(db|kg|l|g)\b.*?(\d{1,3}(?: \d{3})*(?:[.,]\d+)?)\s*Ft\s*\/\s*(db|kg|l|g)\b/i;
   for (let i = startIdx >= 0 ? startIdx + 1 : 0; i < lines.length; i++) {
@@ -154,8 +157,8 @@ function parseLidl(text) {
     if (/reszosszeg|fizetendo|osszesen/.test(n)) break;
     const q = l.match(qtyRe);
     if (q) { pendingQty = { unit: q[2].toLowerCase(), qtyRead: toDec(q[1]), unitPrice: toDec(q[3]), unitDigits: q[3].split(/[.,]/)[0].replace(/\D/g, '') }; continue; }
-    const m = l.match(itemRe);
-    if (!m) continue;
+    const m = l.match(itemRe) || l.match(itemRe1);
+    if (!m) { if ((n.match(/[a-z]/g) || []).length >= 3) res.skipped.push({ line: l.trim(), at: res.items.length }); continue; }
     started = true;
     const name = m[1].trim().replace(/\s{2,}/g, ' '), price = toInt(m[2]);
     const isDiscount = /kedvezmeny|engedmeny|akcio|kupon/.test(norm(name)) || (price < 0 && !/visszav/.test(norm(name)));
@@ -199,14 +202,29 @@ function parseLidl(text) {
   const suspect = impossible.length === 1 ? impossible[0] : (discounted.length === 1 && res.items.filter(it => it.discounts).length === 1 ? discounted[0] : null);
   // The receipt also prints the saving ("TELJES KEDVEZMÉNY 120Ft", "120,00Ft-ot takarított meg"): exact agreement confirms a fix.
   const evidence = lines.filter(l => /teljes kedvezmeny|takaritott/.test(norm(l))).flatMap(l => (l.match(/\d+/g) || []).map(Number));
+  // A line the reader couldn't split into name and price ("FOKHAGYMA DB 119" without the tax letter): name + last number.
+  const loose = res.skipped.map(sk => { const m = sk.line.match(/^(.*?[A-Za-zÀ-ž]{3}.*?)\s+(\d{1,3}(?:[ .]\d{3})*)\s*[A-Za-z0-9]{0,5}\s*$/); return m && { name: m[1].trim(), price: toInt(m[2]), at: sk.at }; })
+    .filter(x => x && x.price > 0 && !/osszeg|fizetend|kartya|bizonylat|adoszam/.test(norm(x.name)));
+  const addLoose = x => { res.items.splice(x.at + res.items.filter(it => it.recovered && it.at <= x.at).length, 0, { name: x.name, price: x.price, discount: 0, qty: 1, unit: 'db', recovered: true, at: x.at }); res.recovered = (res.recovered || 0) + 1; };
+  // A loose line whose price is exactly what's missing is the missed item.
+  if (diff > 0) { const x = loose.find(x => x.price === diff); if (x) { addLoose(x); diff = 0; } }
   if (diff && suspect) {
+    // The corrected discount (with the other discounts) must look like the printed saving – the reader garbles that
+    // line too, so one wrong digit is allowed. Otherwise the gap may be a missed item: don't hide it in the discount.
+    const others = res.items.reduce((a, it) => a + (it === suspect ? 0 : -(it.discount || 0)), 0);
+    const fits = f => f < 0 && -f <= suspect.price && -f >= Math.max(10, suspect.price * 0.05); // a few forints isn't a real discount
+    const agrees = f => fits(f) && evidence.some(e => e >= 10 && editDistance(String(-f + others), String(e)) <= 1);
     const fixed = suspect.discount + diff;
-    if (fixed < 0 && -fixed <= suspect.price) {
-      if (impossible.length === 1 || evidence.includes(-fixed)) { suspect.discount = fixed; res.fixed = true; diff = 0; }
-      else res.suggest = { index: res.items.indexOf(suspect), discount: fixed }; // could also be a misread item price: ask
-    }
+    // Both at once: a misread discount and a loose item line.
+    const both = loose.find(x => x.price < diff && agrees(suspect.discount + diff - x.price));
+    if (agrees(fixed) || (impossible.length === 1 && !evidence.some(e => e >= 10) && fits(fixed))) { suspect.discount = fixed; res.fixed = true; diff = 0; }
+    else if (both) { addLoose(both); suspect.discount += diff - both.price; res.fixed = true; diff = 0; }
+    else if (fits(fixed)) res.suggest = { index: res.items.indexOf(suspect), discount: fixed }; // could also be a misread item price: ask
   }
+  res.items.forEach(it => delete it.at);
   res.sum = sum();
+  const miss = res.total != null ? res.total - res.sum : 0;
+  if (miss > 0) res.missed = { price: miss };
   res.ok = res.total != null && res.items.length > 0 && res.sum === res.total;
   if (res.total == null) res.warnings.push('Couldn\'t find the total.');
   else if (!res.ok && res.items.length) res.warnings.push(`The items add up to ${res.sum} Ft, but the receipt total is ${res.total} Ft. Check the prices.`);

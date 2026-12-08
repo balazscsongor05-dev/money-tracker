@@ -247,3 +247,6 @@ details.deleted summary { color: var(--muted); font-size: .9rem; cursor: pointer
 .spreadbtn.on { background: color-mix(in srgb, var(--series-1) 12%, transparent); border-color: color-mix(in srgb, var(--series-1) 40%, transparent); color: var(--series-1); }
 .row2 label { min-width: 0; }
 .row2 input[type="month"] { width: 100%; min-width: 0; box-sizing: border-box; }
+.addmissed { width: 100%; margin: .6rem 0 .2rem; border-style: dashed; }
+.rname { width: 100%; min-width: 0; }
+.rmx { border: none; background: none; color: var(--muted); padding: .1rem .3rem; margin-left: .2rem; font-size: .85rem; }

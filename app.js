@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.11';
+const APP_VERSION = '1.12';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -838,9 +838,37 @@ function renderTransactions(view) {
 function receiptItemsHtml(r) {
   return `<div class="receipt" data-rid="${esc(r.id)}">
     <div class="rhead">🧾 ${esc(r.store || 'Lidl')} · ${r.items.length} item${r.items.length === 1 ? "" : "s"}</div>
-    <ul class="list ritems">${r.items.map((it, i) => `<li><div><div class="desc">${esc(it.name)}</div><div class="meta">${productSelect(it.product, `data-item="${i}" aria-label="Product"`)}${it.qty !== 1 || it.unit === 'kg' ? `<span>${esc(String(it.qty).replace('.', ','))} ${esc(it.unit)}</span>` : ''}${it.discount ? `<span class="pos">${esc(fmt(it.discount))} discount</span>` : ''}</div></div><span class="amt">${esc(fmt(itemCost(it)))}</span></li>`).join('')}</ul>
+    <ul class="list ritems">${r.items.map((it, i) => `<li><div><div class="desc">${esc(it.name)}</div><div class="meta">${productSelect(it.product, `data-item="${i}" aria-label="Product"`)}${it.qty !== 1 || it.unit === 'kg' ? `<span>${esc(String(it.qty).replace('.', ','))} ${esc(it.unit)}</span>` : ''}${it.discount ? `<span class="pos">${esc(fmt(it.discount))} discount</span>` : ''}</div></div><span class="amt">${esc(fmt(itemCost(it)))} <button class="rmx" data-rmitem="${i}" aria-label="Remove ${esc(it.name)}">✕</button></span></li>`).join('')}</ul>
+    ${(() => { const sum = r.items.reduce((a, it) => a + itemCost(it), 0); return sum === r.total ? '' : `<p class="check warn small">⚠ The items add up to ${esc(fmt(sum))}, the receipt total is ${esc(fmt(r.total))}${sum < r.total ? `: ${esc(fmt(r.total - sum))} is missing` : ''}.</p>`; })()}
+    <button class="addmissed" data-additem="${esc(r.id)}">+ Add a missed item</button>
     <button class="linkbtn danger" data-delreceipt="${esc(r.id)}">Delete this receipt</button>
   </div>`;
+}
+// Add an item the receipt reader missed to a saved receipt; the price starts at what's missing.
+function openMissedItemForm(r) {
+  if (!r) return;
+  const gap = r.total - r.items.reduce((a, it) => a + itemCost(it), 0);
+  sheet.show(`<h2>Add a missed item</h2>
+    <p class="muted small">Lidl receipt, ${esc(dayLabel(r.date))}, total ${esc(fmt(r.total))}.${gap > 0 ? ` The items add up to ${esc(fmt(r.total - gap))}, so ${esc(fmt(gap))} is missing.` : ''}</p>
+    <label class="small">Name, as on the receipt<input class="field" id="miName" placeholder="e.g. FOKHAGYMA DB"></label>
+    <label class="small">Price (Ft)<input class="field" id="miPrice" type="number" inputmode="numeric" value="${gap > 0 ? gap : ''}"></label>
+    <label class="small">Product<span id="miProd">${productSelect('Other', 'id="miProduct" aria-label="Product"')}</span></label>
+    <div class="row2 sticky-actions"><button id="miCancel">Cancel</button><button class="primary" id="miSave">Add</button></div>`);
+  let picked = false;
+  $('#miName').focus();
+  $('#miName').oninput = () => { if (!picked) $('#miProduct').value = productOf($('#miName').value, state.productRules); };
+  $('#miProduct').onchange = () => { picked = true; };
+  $('#miCancel').onclick = () => sheet.hide();
+  $('#miSave').onclick = () => {
+    const price = Math.round(Number($('#miPrice').value) || 0), name = $('#miName').value.trim() || 'Missed item';
+    if (!(price > 0)) { toast('Enter the price.', true); return; }
+    const product = $('#miProduct').value;
+    if (picked) setProduct(name, product);
+    r.items.push({ name, price, discount: 0, qty: 1, unit: 'db', product });
+    save(); sheet.hide(); ui.openReceipt = r.id; render();
+    const left = r.total - r.items.reduce((a, it) => a + itemCost(it), 0);
+    toast(`Added “${esc(name)}”.${left === 0 ? ' The receipt adds up now ✓' : ''}`);
+  };
 }
 function renderTxList() {
   const q = ui.search.toLowerCase(), nq = norm(ui.search);
@@ -890,6 +918,12 @@ function renderTxList() {
   $('#txList').querySelectorAll('[data-cashreceipt]').forEach(b => b.onclick = () => {
     const r = state.receipts.find(x => x.id === b.dataset.cashreceipt); if (!r) return;
     payReceiptInCash(r); save(); render(); toast(`Added as a cash expense of ${esc(fmt(r.total))} in Groceries.`);
+  });
+  $('#txList').querySelectorAll('[data-additem]').forEach(b => b.onclick = () => openMissedItemForm(state.receipts.find(r => r.id === b.dataset.additem)));
+  $('#txList').querySelectorAll('[data-rmitem]').forEach(b => b.onclick = () => {
+    const r = state.receipts.find(x => x.id === b.closest('.receipt').dataset.rid), it = r && r.items[+b.dataset.rmitem];
+    if (!it || !confirm(`Remove "${it.name}" (${fmt(itemCost(it)).replace(/[\u00a0\u202f]/g, ' ')}) from this receipt?`)) return;
+    r.items.splice(+b.dataset.rmitem, 1); save(); renderTxList(); toast(`Removed “${esc(it.name)}”.`);
   });
   $('#txList').querySelectorAll('[data-delreceipt]').forEach(b => b.onclick = () => {
     if (!confirm('Delete this receipt? The payment itself stays.')) return;
@@ -1196,14 +1230,17 @@ function reviewReceipt(p, of, pic) {
       <ul class="list ritems">${items.map((it, i) => `<li><div><div class="desc">${esc(it.name)}</div><div class="meta">${productSelect(it.product, `data-i="${i}" aria-label="Product"`)}${it.qty !== 1 || it.unit === 'kg' ? `<span>${esc(String(it.qty).replace('.', ','))} ${esc(it.unit)}</span>` : ''}${it.discounts ? `<label class="disc">discount <input class="price" type="number" inputmode="numeric" data-d="${i}" value="${it.discount}" aria-label="Discount on ${esc(it.name)}"></label>` : ''}</div></div>
         <input class="price" type="number" inputmode="numeric" data-i="${i}" value="${it.price}" aria-label="Price of ${esc(it.name)}"></li>`).join('')}</ul>
       ${items.length ? '' : '<p class="muted">No items could be read from this picture.</p>'}
+      <button class="addmissed" id="rAdd">+ Add a missed item</button>
       <div class="row2 sticky-actions"><button id="rCancel">Skip</button><button class="primary" id="rSave" ${items.length ? '' : 'disabled'}>Save receipt</button></div>`);
     const total = () => Math.round(Number($('#rTotal').value) || 0);
     const check = () => {
       const sum = items.reduce((a, it) => a + itemCost(it), 0), t = total(), date = $('#rDate').value;
       const msgs = [];
-      if (sum === t && t > 0) msgs.push(`<p class="check ok">✓ ${items.length} items add up to the total.${p.fixed ? ' One discount was misread and has been corrected.' : ''}</p>`);
+      if (sum === t && t > 0) msgs.push(`<p class="check ok">✓ ${items.length} items add up to the total.${p.fixed ? ' One discount was misread and has been corrected.' : ''}${p.recovered ? ` ${p.recovered === 1 ? 'One item line was' : p.recovered + ' item lines were'} hard to read and found by checking the total: compare with the picture.` : ''}</p>`);
       else {
-        msgs.push(`<p class="check warn">⚠ The items add up to ${esc(fmt(sum))}, the total is ${esc(fmt(t))}. Compare with the receipt picture and fix the wrong price, or save anyway.</p>`);
+        msgs.push(sum < t
+          ? `<p class="check warn">⚠ ${esc(fmt(t - sum))} is missing: the items add up to ${esc(fmt(sum))}, the total is ${esc(fmt(t))}. Probably an item wasn't read. Compare with the receipt picture and tap <b>+ Add a missed item</b>, or fix a wrong price.</p>`
+          : `<p class="check warn">⚠ The items add up to ${esc(fmt(sum))}, ${esc(fmt(sum - t))} more than the total of ${esc(fmt(t))}. Compare with the receipt picture and fix the wrong price or discount.</p>`);
         const sg = p.suggest, it = sg && items[sg.index], fix = it && it.discount + (t - sum);
         if (it && fix < 0 && -fix <= it.price) msgs.push(`<button class="suggest" id="rSuggest">Maybe the discount on ${esc(it.name)} is ${esc(fmt(fix))}? Tap to use that.</button>`);
       }
@@ -1219,7 +1256,19 @@ function reviewReceipt(p, of, pic) {
       };
     };
     check();
-    s.querySelectorAll('input.price[data-i]').forEach(inp => inp.oninput = () => { items[+inp.dataset.i].price = Math.round(Number(inp.value) || 0); check(); });
+    const wirePrice = inp => (inp.oninput = () => { items[+inp.dataset.i].price = Math.round(Number(inp.value) || 0); check(); });
+    s.querySelectorAll('input.price[data-i]').forEach(wirePrice);
+    $('#rAdd').onclick = () => {
+      const gap = total() - items.reduce((a, x) => a + itemCost(x), 0), i = items.length;
+      items.push({ name: '', price: gap > 0 ? gap : 0, discount: 0, qty: 1, unit: 'db', product: 'Other', added: true });
+      const li = document.createElement('li');
+      li.innerHTML = `<div><input class="field rname" data-n="${i}" placeholder="Name, as on the receipt" aria-label="Name of the missed item"></div><input class="price" type="number" inputmode="numeric" data-i="${i}" value="${items[i].price}" aria-label="Price of the missed item">`;
+      s.querySelector('.ritems').appendChild(li);
+      wirePrice(li.querySelector('input.price'));
+      li.querySelector('.rname').oninput = e => { items[i].name = e.target.value.trim(); };
+      li.querySelector('.rname').focus();
+      $('#rSave').disabled = false; check();
+    };
     s.querySelectorAll('input.price[data-d]').forEach(inp => inp.oninput = () => { items[+inp.dataset.d].discount = -Math.abs(Math.round(Number(inp.value) || 0)); check(); });
     s.querySelectorAll('select[data-i]').forEach(sel => sel.onchange = () => { items[+sel.dataset.i].product = sel.value; items[+sel.dataset.i].changed = true; });
     $('#rTotal').oninput = check; $('#rDate').oninput = check;
@@ -1229,6 +1278,7 @@ function reviewReceipt(p, of, pic) {
       if (!date || !(t > 0)) { toast('Please fill in the date and the total.', true); return; }
       const id = `lidl|${date}|${t}|${items.length}`;
       if (state.receipts.some(r => r.id === id)) { toast('This receipt was already added.'); resolve(false); return; }
+      items.forEach(it => { if (it.added) { it.name = it.name || 'Missed item'; it.product = productOf(it.name, state.productRules); } });
       items.filter(it => it.changed).forEach(it => setProduct(it.name, it.product));
       const rec = { id, date, total: t, store: p.store || '', items: items.map(({ name, price, discount, qty, unit, product }) => ({ name, price, discount: discount || 0, qty, unit, product })) };
       state.receipts.push(rec);
