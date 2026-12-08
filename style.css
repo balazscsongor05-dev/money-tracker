@@ -250,3 +250,7 @@ details.deleted summary { color: var(--muted); font-size: .9rem; cursor: pointer
 .addmissed { width: 100%; margin: .6rem 0 .2rem; border-style: dashed; }
 .rname { width: 100%; min-width: 0; }
 .rmx { border: none; background: none; color: var(--muted); padding: .1rem .3rem; margin-left: .2rem; font-size: .85rem; }
+.remrow { display: flex; gap: .6rem; align-items: flex-start; flex: 1; min-width: 0; }
+.remrow input { margin-top: .25rem; width: 1.1rem; height: 1.1rem; flex: none; }
+.remrow > span { display: flex; flex-direction: column; min-width: 0; }
+.remper { max-width: 7.5rem; flex: none; }

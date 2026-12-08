@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.13';
+const APP_VERSION = '1.14';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -109,7 +109,7 @@ function migrate(s) {
 let state = freshState();
 let saveTimer = null;
 const writeNow = () => { saveTimer = null; idb.set('state', state).catch(e => toast('Could not save: ' + esc(e.message), true)); };
-function save() { cashMemo = null; clearTimeout(saveTimer); saveTimer = setTimeout(writeNow, 100); }
+function save() { cashMemo = null; clearTimeout(saveTimer); saveTimer = setTimeout(writeNow, 100); if (state.push && state.push.on) scheduleReminderSync(); }
 // Don't lose the last change if the app is closed right after it.
 const flushSave = () => { if (saveTimer) { clearTimeout(saveTimer); writeNow(); } };
 addEventListener('pagehide', flushSave);
@@ -647,6 +647,7 @@ function renderOverview(view) {
     ${ovSwitch()}
     ${reportButtonsHtml(ui.month, ui.month.slice(0, 4))}
     ${viaQuestionHtml()}
+    ${comingUpHtml()}
     <p class="summary">${sum}</p>
     <div class="tiles">
       <div class="tile"><div class="label">Income</div><div class="value">${esc(fmt(s.inc))}</div>${deltaHtml(s.inc, p.has ? p.inc : null, true, prevLabel)}</div>
@@ -975,6 +976,7 @@ function renderSettings(view) {
       <p class="muted small">${state.receipts.length} receipt${state.receipts.length === 1 ? '' : 's'} saved. Pictures are read on this phone and are not kept.</p>
       <button class="primary" style="width:100%" data-action="receipt">Add Lidl receipt</button>
     </section>
+    ${remindersCardHtml()}
     <section class="card">
       <h2>Essential costs</h2>
       <p class="muted small">Reports never suggest cutting these (rent, bills, tuition…). Tap to switch.</p>
@@ -1013,6 +1015,7 @@ function renderSettings(view) {
   $('#backupBtn').onclick = backup;
   $('#viaBox').onchange = e => setIncomeVia(e.target.checked);
   $('#updBtn').onclick = e => checkForUpdate(e.target);
+  wireRemindersCard(view);
   view.querySelectorAll('[data-ess]').forEach(b => b.onclick = () => {
     const c = b.dataset.ess, cur = essentials();
     state.essential = cur.includes(c) ? cur.filter(x => x !== c) : [...cur, c];
@@ -1374,7 +1377,7 @@ let resizeT; addEventListener('resize', () => { clearTimeout(resizeT); resizeT =
   addEventListener('online', () => { fxFailed.clear(); ensureRates(); });
   window.appReady = true;
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) setupUpdates();
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) { setupUpdates(); if (state.push && state.push.on) syncReminders().catch(() => {}); }
 })();
 
 /* ---------- Updates ----------

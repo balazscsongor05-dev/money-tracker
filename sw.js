@@ -1,7 +1,7 @@
 // Offline support: network first (so updates arrive), cached copy when offline.
 // The receipt reader in ocr/, the PDF reader in pdf/ and the report maker in report/ are cached the first time they're used (not on install: they're big).
-const CACHE = 'money-v14';
-const FILES = ['./', './index.html', './style.css', './receipt.js', './loans.js', './pl.js', './pdfimport.js', './wealth.js', './report.js', './app.js', './manifest.webmanifest',
+const CACHE = 'money-v15';
+const FILES = ['./', './index.html', './style.css', './receipt.js', './loans.js', './pl.js', './pdfimport.js', './wealth.js', './report.js', './reminders.js', './app.js', './manifest.webmanifest',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -12,6 +12,19 @@ self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))));
   self.clients.claim();
 });
+// Reminder notifications from the reminder server (push-server/). Tapping one opens the app.
+self.addEventListener('push', e => {
+  let d = {}; try { d = e.data ? e.data.json() : {}; } catch (err) { d = { body: e.data && e.data.text() }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'Money Tracker', { body: d.body || '', tag: d.tag, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { url: d.url || './' } }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then(ws => {
+    const w = ws.find(x => x.url.startsWith(self.registration.scope));
+    return w ? w.focus() : clients.openWindow(self.registration.scope + '#overview');
+  }));
+});
+
 // The app's own files: always ask the server (past the browser's 10-minute copy, so an update shows on the next
 // opening). The big readers in ocr/, pdf/ and report/ never change once downloaded: use the saved copy.
 const FIXED = /\/(ocr|pdf|report)\//;
