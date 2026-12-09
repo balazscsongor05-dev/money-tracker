@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.19';
+const APP_VERSION = '1.20';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -925,7 +925,13 @@ function renderTxList() {
     .filter(r => !ui.acctFilter && (!ui.catFilter || ui.catFilter === 'Groceries') && (!q || 'lidl'.includes(q) || itemHit(r)))
     .forEach(r => rows.push({ r, date: r.date }));
   rows.sort((a, b) => b.date.localeCompare(a.date));
-  let html = '', lastDate = '';
+  // Costs paid in another month and spread over this one: their share for this month, listed first.
+  const shares = spreadIn(ui.month).filter(({ t }) => !t.date.startsWith(ui.month))
+    .filter(({ t }) => (!ui.catFilter || catOf(t) === ui.catFilter) && (!ui.acctFilter || srcOf(t) === ui.acctFilter) && (!q || t.desc.toLowerCase().includes(q)));
+  let html = shares.length ? `<div class="daterow">↔ Spread from other months</div><ul class="list">${shares.map(({ t, v }) => {
+    const ms = spreadMonths(t.spread), k = ms.indexOf(ui.month) + 1;
+    return `<li class="sharerow"><div><div class="desc">${esc(t.desc)}</div><div class="meta"><span>${esc(catOf(t))}</span><span>share ${k} of ${ms.length} of ${esc(fmt(-(hufOf(t) || 0)))}, paid ${esc(dayText(t.date))}</span>${spreadBtn(t)}</div></div><span class="amt">${v == null ? '–' : esc(fmt(v))}</span></li>`;
+  }).join('')}</ul>` : '', lastDate = '';
   for (const { t, r, date } of rows) {
     if (date !== lastDate) { if (lastDate) html += '</ul>'; html += `<div class="daterow">${esc(dayLabel(date, true))}</div><ul class="list">`; lastDate = date; }
     const open = r && (ui.openReceipt === r.id || itemHit(r));
@@ -945,10 +951,13 @@ function renderTxList() {
   if (lastDate) html += '</ul>';
   const txRows = rows.filter(x => x.t);
   const counted = t => { const k = kindOf(catOf(t)); return k && k !== 'ignore'; };
-  const total = txRows.reduce((a, { t }) => a + (counted(t) ? (hufOf(t) || 0) : 0), 0);
+  // As Overview counts it: a spread cost only with this month's share.
+  const shareOf = t => { if (!t.spread) return hufOf(t) || 0; const s = spreadIn(ui.month).find(x => x.t === t); return s ? s.v || 0 : 0; };
+  const total = txRows.reduce((a, { t }) => a + (counted(t) ? shareOf(t) : 0), 0) + shares.reduce((a, { v }) => a + (v || 0), 0);
+  const nShown = txRows.length + shares.length;
   const del = monthStats(ui.month).deleted.filter(t => (!q || t.desc.toLowerCase().includes(q)) && (!ui.acctFilter || srcOf(t) === ui.acctFilter));
-  $('#txList').innerHTML = (rows.length
-    ? html + `<p class="hint">${txRows.length} transaction${txRows.length === 1 ? '' : 's'} · total ${esc(fmt(total))}</p>`
+  $('#txList').innerHTML = (rows.length || shares.length
+    ? html + `<p class="hint">${nShown} transaction${nShown === 1 ? '' : 's'}${shares.length ? ` (${shares.length} spread from other months)` : ''} · total ${esc(fmt(total))}${txRows.some(({ t }) => t.spread) || shares.length ? ', counting spread costs with this month’s share' : ''}</p>`
     : '<p class="muted" style="margin-top:.8rem">No matching transactions.</p>') + deletedHtml(del, true);
   wireDeleteButtons($('#txList'));
   wireSpreadButtons($('#txList'));
