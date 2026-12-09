@@ -274,3 +274,26 @@ details.deleted summary { color: var(--muted); font-size: .9rem; cursor: pointer
 .newcat { display: flex; gap: .5rem; margin: .8rem 0; }
 .newcat input { flex: 1; min-width: 0; }
 .sortbtn { width: 100%; margin: .6rem 0 0; border-style: dashed; }
+
+/* Budgets */
+:root { --warn: #b86e00; }
+@media (prefers-color-scheme: dark) { :root { --warn: #e9a23b; } }
+.good { color: var(--good); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+.cardhead { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .25rem; }
+.cardhead h2 { margin: 0; }
+.budgetlist { list-style: none; margin: .5rem 0 0; padding: 0; }
+.budgetlist li { padding: .55rem 0; border-top: 1px solid var(--border); cursor: pointer; }
+.budgetlist li.total { cursor: default; }
+.budgetlist li:first-child { border-top: none; }
+.brow { display: flex; justify-content: space-between; gap: .5rem; font-size: .92rem; }
+.brow > span { white-space: nowrap; }
+.bbar { position: relative; height: 10px; border-radius: 5px; background: var(--hover); margin: .35rem 0 .25rem; }
+.bbar i { display: block; height: 100%; border-radius: 5px; background: var(--series-1); }
+.bbar.warn i { background: var(--warn); } .bbar.over i { background: var(--bad); }
+.bbar s { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text); opacity: .55; border-radius: 1px; }
+.bnote { margin: 0; }
+.budgetform { list-style: none; margin: 0 0 .75rem; padding: 0; }
+.budgetform li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .45rem 0; border-top: 1px solid var(--border); }
+.budgetform label { display: flex; flex-direction: column; min-width: 0; }
+.budgetform .linkbtn { padding: 0; text-align: left; color: var(--series-1); }
+.budgetform .field { width: 9.5rem; flex: none; text-align: right; }

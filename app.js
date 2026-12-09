@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.17';
+const APP_VERSION = '1.18';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -103,6 +103,7 @@ function migrate(s) {
     for (const c of DEFAULT_CATEGORIES) if (!s.categories.some(x => x.name === c.name)) s.categories.push({ ...c });
   }
   if (!Array.isArray(s.khPeriods)) s.khPeriods = [];
+  if (!s.budgets || typeof s.budgets !== 'object' || Array.isArray(s.budgets)) s.budgets = {};
   s.version = 6;
   return s;
 }
@@ -559,6 +560,7 @@ function render() {
   else if (tab === 'transactions') renderTransactions(view);
   else if (tab === 'wealth') renderWealth(view);
   else renderSettings(view);
+  checkBudgetAlerts();
 }
 
 function renderMonthNav(tab, ms) {
@@ -655,6 +657,7 @@ function renderOverview(view) {
       <div class="tile"><div class="label">Net (kept)</div><div class="value">${esc(fmt(s.net))}</div>${deltaHtml(s.net, p.has ? p.net : null, true, prevLabel)}${s.inv > 0 ? `<div class="delta">incl. ${esc(fmt(s.inv))} invested</div>` : ''}</div>
       <div class="tile"><div class="label">Savings rate</div><div class="value">${rate != null ? pct(rate) : '–'}</div>${rate != null ? deltaHtml(rate, prate, true, prevLabel, true) : '<div class="delta">No income</div>'}</div>
     </div>
+    ${budgetsCardHtml(ui.month)}
     ${byAccountHtml(s)}
     ${sortCardHtml(ui.month)}
     <section class="card"><h2>Spending by category</h2><div class="chart" id="catChart"></div><p class="hint">Tap a category to see its transactions.</p></section>
@@ -680,6 +683,7 @@ function renderOverview(view) {
   wireDeleteButtons(view);
   wireSpreadButtons(view);
   wireSortButtons(view);
+  wireBudgetCard(view);
   view.querySelectorAll('[data-acctgo]').forEach(r => r.onclick = () => { ui.acctFilter = r.dataset.acctgo; ui.catFilter = null; ui.search = ''; location.hash = '#transactions'; });
   renderGroceries($('#groceries'));
   trendChart($('#trendChart'), $('#trendDetail'), $('#trendTable'));
@@ -1013,6 +1017,7 @@ function renderSettings(view) {
       <p class="muted small">${state.receipts.length} receipt${state.receipts.length === 1 ? '' : 's'} saved. Pictures are read on this phone and are not kept.</p>
       <button class="primary" style="width:100%" data-action="receipt">Add Lidl receipt</button>
     </section>
+    ${budgetSettingsHtml()}
     ${remindersCardHtml()}
     <section class="card">
       <h2>Essential costs</h2>
@@ -1053,6 +1058,7 @@ function renderSettings(view) {
   $('#viaBox').onchange = e => setIncomeVia(e.target.checked);
   $('#updBtn').onclick = e => checkForUpdate(e.target);
   wireRemindersCard(view);
+  wireBudgetCard(view);
   view.querySelectorAll('[data-ess]').forEach(b => b.onclick = () => {
     const c = b.dataset.ess, cur = essentials();
     state.essential = cur.includes(c) ? cur.filter(x => x !== c) : [...cur, c];

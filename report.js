@@ -121,6 +121,7 @@ function analyse(kind, key) {
   const r = { kind, key, label, ms, stats, n, inc, sp, net, inv, rate: inc > 0 ? net / inc : null, byCat, incByCat, base, cats, changes,
     oneOffs, oneSum, regular: sp - oneSum, places: regPlaces, fees, transferFees, foreign, subs, cashRest, gro, nwStart, nwEnd, end,
     partial: ms.includes(todayISO().slice(0, 7)) };
+  r.budgets = budgetReport(ms, n, byCat, sp);
   r.takeaways = takeaways(r);
   r.suggestions = suggestions(r);
   return r;
@@ -141,6 +142,8 @@ function takeaways(r) {
     const names = r.oneOffs.slice(0, 2).map(({ t, v }) => `${t.desc} ${plainFmt(v)}`).join(', ');
     out.push(`${r.oneOffs.length === 1 ? 'One payment was a one-off' : `${r.oneOffs.length} payments were one-offs`} (${names}${r.oneOffs.length > 2 ? ', …' : ''}). Without ${r.oneOffs.length === 1 ? 'it' : 'them'}, you spent ${plainFmt(per(r.regular, n))}${pm}.`);
   }
+  const bt = budgetTakeaway(r);
+  if (bt) out.push(bt);
   const ch = r.changes[0];
   if (ch) {
     const d = ch.driver;
@@ -299,6 +302,23 @@ async function makeReportPdf(r) {
     doc.setFillColor(140, 170, 205); doc.rect(M + lw + 24, y, 3, 3, 'F'); text('Essential (Settings)', M + lw + 28.5, y + 2.6);
     if (r.oneOffs.length) { doc.setFillColor(...C.s2); doc.rect(M + lw + 66, y, 3, 3, 'F'); text('One-off', M + lw + 70.5, y + 2.6); }
     y += 7;
+  }
+
+  // Budgets
+  if (r.budgets.length) {
+    heading(r.kind === 'month' ? 'Your budgets' : `Your budgets over ${plural(r.n, 'month')}`);
+    const lw = 44, vw = 58, bwid = CW - lw - vw;
+    for (const b of r.budgets) {
+      ensure(8);
+      const used = b.spent / b.limit, over = b.spent > b.limit;
+      font(9, b.cat === '*' ? 'bold' : 'normal'); text(b.label.length > 24 ? b.label.slice(0, 23) + '…' : b.label, M + lw - 2, y + 4, { align: 'right' });
+      doc.setFillColor(...C.soft); doc.rect(M + lw, y + 1, bwid, 4.2, 'F');
+      doc.setFillColor(...(over ? C.bad : used >= 0.85 ? [200, 130, 20] : C.s1)); if (used > 0) doc.rect(M + lw, y + 1, Math.max(0.6, Math.min(1, used) * bwid), 4.2, 'F');
+      font(8.5, 'bold'); text(`${plainFmt(b.spent)} of ${plainFmt(b.limit)}`, M + lw + bwid + 2, y + 4.2);
+      if (over || (r.kind === 'year' && b.overMonths)) { font(7.5, 'normal', over ? C.bad : C.muted); text(over ? `+${plainFmt(b.spent - b.limit)}${r.kind === 'year' && b.overMonths ? `, over in ${plural(b.overMonths, 'month')}` : ''}` : `over in ${plural(b.overMonths, 'month')}`, M + lw + bwid + 2, y + 7.6); y += 2.5; }
+      y += 7;
+    }
+    y += 2;
   }
 
   // Where the money went
