@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.18';
+const APP_VERSION = '1.19';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -981,14 +981,31 @@ function renderTxList() {
     const t = state.txs.find(x => x.id === sel.dataset.id); if (!t) return;
     if (sel.value === '__loan') { sel.value = catOf(t); openLoanForm({ tx: t }); return; }
     if (t.manual) { t.cat = sel.value; save(); renderTxList(); return; } // own entries: no rule needed
-    const same = state.txs.filter(x => x.desc.toLowerCase() === t.desc.toLowerCase());
-    if (confirm(`Always put "${t.desc}" in ${sel.value}?\n\nOK: this one${same.length > 1 ? ` and the other ${same.length - 1}` : ''}, plus future imports.\nCancel: only this transaction.`)) {
-      state.rules = state.rules.filter(r => r.kw !== t.desc.toLowerCase());
-      state.rules.unshift({ kw: t.desc.toLowerCase(), cat: sel.value });
-      same.forEach(x => delete x.cat);
-    } else t.cat = sel.value;
-    save(); renderTxList();
+    openMoveChoice(t, sel.value);
   }));
+}
+// Moving a transaction to another category: only this one, all from the same place (a rule, also for future
+// imports), or cancel. Same keyword as quick sort, so "Lidl 1234 Budapest" and "Lidl 5678" count as one place.
+function openMoveChoice(t, cat) {
+  const k0 = ruleKey(t), kw = kwMatch(t.desc, k0) ? k0 : t.desc.toLowerCase(), same = state.txs.filter(x => !x.manual && !x.loan && kwMatch(x.desc, kw)), shop = tidyName(t.desc) || t.desc;
+  sheet.show(`
+    <h2>Move to ${esc(cat)}?</h2>
+    <p class="small"><b>${esc(t.desc)}</b> · ${esc(fmt(Math.abs(t.amount), t.currency))} · ${esc(dayText(t.date))}</p>
+    <div class="stack" style="margin:1rem 0">
+      <button class="primary" id="mvOne">Only this one</button>
+      <button class="primary" id="mvAll">Move all ${same.length > 1 ? same.length + ' ' : ''}from ${esc(shop)}</button>
+      <button id="mvCancel">Cancel</button>
+    </div>
+    <p class="hint">“Move all” also puts future ${esc(shop)} payments in ${esc(cat)}.</p>`);
+  const done = msg => { save(); sheet.hide(); render(); toast(msg); };
+  $('#mvOne').onclick = () => { t.cat = cat; done(`Moved to ${esc(cat)}: only this one.`); };
+  $('#mvAll').onclick = () => {
+    state.rules = state.rules.filter(r => r.kw !== kw && r.kw !== t.desc.toLowerCase());
+    state.rules.unshift({ kw, cat });
+    same.forEach(x => delete x.cat);
+    done(`${same.length > 1 ? `All ${same.length}` : 'This and future'} ${esc(shop)} payments are now in ${esc(cat)}.`);
+  };
+  $('#mvCancel').onclick = () => { sheet.hide(); render(); };
 }
 
 function renderSettings(view) {
