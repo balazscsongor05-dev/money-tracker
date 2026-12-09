@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.21';
+const APP_VERSION = '1.22';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -451,15 +451,16 @@ function monthStats(m) {
   const counted = txs.filter(t => !t.spread).map(t => ({ t, v: hufOf(t) })).concat(spreadIn(m));
   const alloc = cashAllocation();
   let inc = 0, sp = 0, inv = 0, unconv = 0, withdrawn = 0, itemised = 0, covered = 0, fromEarlier = 0, spentLater = 0;
-  const byCat = {}, counts = {}, incByCat = {};
+  const byCat = {}, counts = {}, incByCat = {}, bySub = {}; // byCat, incByCat: per main category; bySub: per subcategory
   for (const { t, v } of counted) {
-    const c = catOf(t), k = kindOf(c);
+    const c = catOf(t), k = kindOf(c), top = topOf(c);
     if (k === 'ignore' || !k) continue;
     if (v == null) { unconv++; continue; }
-    if (k === 'income') { inc += v; incByCat[c] = (incByCat[c] || 0) + v; }
+    if (top !== c) bySub[c] = (bySub[c] || 0) + Math.abs(v) * (k === 'income' ? Math.sign(v) : -Math.sign(v));
+    if (k === 'income') { inc += v; incByCat[top] = (incByCat[top] || 0) + v; }
     else if (k === 'invest') inv -= v;
     else {
-      sp -= v; byCat[c] = (byCat[c] || 0) - v; counts[c] = (counts[c] || 0) + 1;
+      sp -= v; byCat[top] = (byCat[top] || 0) - v; counts[top] = (counts[top] || 0) + 1;
       if (t.manual && t.pay === 'cash') { itemised -= v; fromEarlier += alloc.fromEarlier[t.id] || 0; }
       else if (c === CASH && !t.manual) { withdrawn -= v; covered += alloc.covered[t.id] || 0; spentLater += alloc.spentLater[t.id] || 0; }
     }
@@ -472,7 +473,7 @@ function monthStats(m) {
   if (fg.inc) { inc += fg.inc; incByCat['Other income'] = (incByCat['Other income'] || 0) + fg.inc; }
   const cash = { withdrawn: round2(withdrawn), itemised: round2(itemised), rest: round2(withdrawn - covered),
     fromEarlier: round2(fromEarlier), spentLater: round2(spentLater) };
-  return { txs, counted, deleted: all.filter(t => t.excluded), inc: round2(inc), sp: round2(sp), inv: round2(inv), net: round2(inc - sp), byCat, incByCat, counts, unconv, cash, has: txs.length > 0 || counted.length > 0 };
+  return { txs, counted, deleted: all.filter(t => t.excluded), inc: round2(inc), sp: round2(sp), inv: round2(inv), net: round2(inc - sp), byCat, incByCat, bySub, counts, unconv, cash, has: txs.length > 0 || counted.length > 0 };
 }
 
 /* ---------- Chart geometry ---------- */
@@ -507,7 +508,9 @@ function categoryChart(el, s) {
   });
   el.innerHTML = svg + '</svg>';
   el.querySelectorAll('[data-i]').forEach(r => r.addEventListener('click', () => {
-    ui.catFilter = data[+r.dataset.i][0]; ui.search = ''; location.hash = '#transactions';
+    const c = data[+r.dataset.i][0];
+    if (childrenOf(c).some(x => s.bySub[x.name])) return openSplit(c, s);
+    ui.catFilter = c; ui.search = ''; location.hash = '#transactions';
   }));
 }
 
@@ -646,7 +649,7 @@ function renderOverview(view) {
   if (s.unconv) sum += ` <span class="muted">${s.unconv} transaction${s.unconv === 1 ? '' : 's'} in other currencies ${s.unconv === 1 ? 'isn\'t' : 'aren\'t'} counted yet: exchange rates need an internet connection.</span>`;
   const top = s.counted.filter(({ t, v }) => !t.loan && kindOf(catOf(t)) === 'expense' && v < 0).sort((a, b) => a.v - b.v).slice(0, 5);
   const topIn = s.counted.filter(({ t, v }) => !t.loan && kindOf(catOf(t)) === 'income' && v > 0).sort((a, b) => b.v - a.v).slice(0, 5);
-  const ovRow = ({ t, v }) => `<li><div><div class="desc">${esc(t.desc)}</div><div class="meta"><span>${t.spread ? `share of ${esc(fmt(-hufOf(t)))} paid ${esc(dayText(t.date))}` : esc(dayLabel(t.date))} · ${esc(catOf(t))}${t.currency !== BASE && !t.spread ? ` · ${esc(fmt(Math.abs(t.amount), t.currency))}` : ''}</span>${t.spread ? spreadBtn(t) : delBtn(t)}</div></div><span class="amt ${v > 0 ? 'pos' : ''}">${v > 0 ? '+' : ''}${esc(fmt(Math.abs(v)))}</span></li>`;
+  const ovRow = ({ t, v }) => `<li><div><div class="desc">${esc(t.desc)}</div><div class="meta"><span>${t.spread ? `share of ${esc(fmt(-hufOf(t)))} paid ${esc(dayText(t.date))}` : esc(dayLabel(t.date))} · ${esc(catLabel(catOf(t)))}${t.currency !== BASE && !t.spread ? ` · ${esc(fmt(Math.abs(t.amount), t.currency))}` : ''}</span>${t.spread ? spreadBtn(t) : delBtn(t)}</div></div><span class="amt ${v > 0 ? 'pos' : ''}">${v > 0 ? '+' : ''}${esc(fmt(Math.abs(v)))}</span></li>`;
 
   view.innerHTML = `
     ${ovSwitch()}
@@ -859,7 +862,8 @@ function barChart(el, data, isSel, onTap, aria) {
 }
 
 function catSelect(value, attrs = '', cls = 'catsel', withLoan = false) {
-  const grp = k => state.categories.filter(c => c.kind === k).map(c => `<option ${c.name === value ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  const opt = (c, lbl) => `<option value="${esc(c.name)}" ${c.name === value ? 'selected' : ''}>${esc(lbl)}</option>`;
+  const grp = k => catTree(k).map(({ c, sub }) => opt(c, sub ? `${c.parent} › ${c.name}` : c.name)).join('');
   return `<select class="${cls}" ${attrs}>${Object.entries(KIND_LABEL).map(([k, label]) => `<optgroup label="${label}">${grp(k)}</optgroup>`).join('')}${withLoan ? '<optgroup label="Loans"><option value="__loan">🤝 Loan or repayment…</option></optgroup>' : ''}</select>`;
 }
 
@@ -920,20 +924,20 @@ function renderTxList() {
   const recOf = {}; state.receipts.forEach(r => { if (r.txId) recOf[r.txId] = r; });
   const itemHit = r => r && nq && r.items.some(it => norm(it.name).includes(nq) || norm(it.product).includes(nq));
   const rows = monthStats(ui.month).txs
-    .filter(t => (!ui.catFilter || catOf(t) === ui.catFilter) && (!ui.acctFilter || srcOf(t) === ui.acctFilter) && (!q || t.desc.toLowerCase().includes(q) || itemHit(recOf[t.id])))
+    .filter(t => (!ui.catFilter || inCat(t, ui.catFilter)) && (!ui.acctFilter || srcOf(t) === ui.acctFilter) && (!q || t.desc.toLowerCase().includes(q) || itemHit(recOf[t.id])))
     .map(t => ({ t, r: recOf[t.id], date: t.date }));
   // Receipts whose Revolut payment isn't imported yet (or that were paid in cash) are listed on their own.
   const txIds = new Set(state.txs.map(t => t.id));
   state.receipts.filter(r => r.date.startsWith(ui.month) && !(r.txId && txIds.has(r.txId)))
-    .filter(r => !ui.acctFilter && (!ui.catFilter || ui.catFilter === R('Groceries')) && (!q || 'lidl'.includes(q) || itemHit(r)))
+    .filter(r => !ui.acctFilter && (!ui.catFilter || ui.catFilter === R('Groceries') || ui.catFilter === topOf(R('Groceries'))) && (!q || 'lidl'.includes(q) || itemHit(r)))
     .forEach(r => rows.push({ r, date: r.date }));
   rows.sort((a, b) => b.date.localeCompare(a.date));
   // Costs paid in another month and spread over this one: their share for this month, listed first.
   const shares = spreadIn(ui.month).filter(({ t }) => !t.date.startsWith(ui.month))
-    .filter(({ t }) => (!ui.catFilter || catOf(t) === ui.catFilter) && (!ui.acctFilter || srcOf(t) === ui.acctFilter) && (!q || t.desc.toLowerCase().includes(q)));
+    .filter(({ t }) => (!ui.catFilter || inCat(t, ui.catFilter)) && (!ui.acctFilter || srcOf(t) === ui.acctFilter) && (!q || t.desc.toLowerCase().includes(q)));
   let html = shares.length ? `<div class="daterow">↔ Spread from other months</div><ul class="list">${shares.map(({ t, v }) => {
     const ms = spreadMonths(t.spread), k = ms.indexOf(ui.month) + 1;
-    return `<li class="sharerow"><div><div class="desc">${esc(t.desc)}</div><div class="meta"><span>${esc(catOf(t))}</span><span>share ${k} of ${ms.length} of ${esc(fmt(-(hufOf(t) || 0)))}, paid ${esc(dayText(t.date))}</span>${spreadBtn(t)}</div></div><span class="amt">${v == null ? '–' : esc(fmt(v))}</span></li>`;
+    return `<li class="sharerow"><div><div class="desc">${esc(t.desc)}</div><div class="meta"><span>${esc(catLabel(catOf(t)))}</span><span>share ${k} of ${ms.length} of ${esc(fmt(-(hufOf(t) || 0)))}, paid ${esc(dayText(t.date))}</span>${spreadBtn(t)}</div></div><span class="amt">${v == null ? '–' : esc(fmt(v))}</span></li>`;
   }).join('')}</ul>` : '', lastDate = '';
   for (const { t, r, date } of rows) {
     if (date !== lastDate) { if (lastDate) html += '</ul>'; html += `<div class="daterow">${esc(dayLabel(date, true))}</div><ul class="list">`; lastDate = date; }
@@ -1051,7 +1055,7 @@ function renderSettings(view) {
     <section class="card">
       <h2>Essential costs</h2>
       <p class="muted small">Reports never suggest cutting these (rent, bills, tuition…). Tap to switch.</p>
-      <div class="chips" id="essChips">${state.categories.filter(c => c.kind === 'expense').map(c => `<button type="button" class="chipbtn${isEssential(c.name) ? ' on' : ''}" data-ess="${esc(c.name)}">${esc(c.name)}</button>`).join('')}</div>
+      <div class="chips" id="essChips">${state.categories.filter(c => c.kind === 'expense' && !parentOf(c.name)).map(c => `<button type="button" class="chipbtn${isEssential(c.name) ? ' on' : ''}" data-ess="${esc(c.name)}">${esc(c.name)}</button>`).join('')}</div>
     </section>
     <section class="card">
       <h2>Your income</h2>

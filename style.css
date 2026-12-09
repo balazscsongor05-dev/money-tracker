@@ -304,3 +304,5 @@ details.deleted summary { color: var(--muted); font-size: .9rem; cursor: pointer
 .catmore { margin-top: .75rem; border-top: 1px solid var(--border); padding-top: .6rem; }
 .catmore summary { cursor: pointer; font-size: .92rem; }
 #cKind .chipbtn:disabled { opacity: .5; }
+.catlist li.subcat { padding-left: 1.1rem; font-size: .95rem; }
+.splitlist li { cursor: pointer; }

@@ -39,7 +39,7 @@ function openSorter(m) {
     const key = ruleKey(t), same = state.txs.filter(x => x !== t && sortable(x) && kwMatch(x.desc, key)).length;
     const cats = catsByUse(inc ? 'income' : 'expense');
     const other = state.categories.filter(c => c.kind === 'ignore' || c.kind === 'invest').map(c => c.name);
-    const btn = c => `<button class="chipbtn" data-pick="${esc(c)}">${esc(c)}</button>`;
+    const btn = c => `<button class="chipbtn" data-pick="${esc(c)}">${esc(catLabel(c))}</button>`;
     sheet.show(`
       <div class="sorthead"><span class="muted small">${done.length} sorted · ${left} to go</span><button class="linkbtn" id="sClose">Done</button></div>
       <div class="sorttx">

@@ -19,7 +19,7 @@ const inDays = n => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`);
 function subscriptionList() {
   const by = {};
   for (const t of state.txs) {
-    if (t.excluded || t.loan || t.amount >= 0 || catOf(t) !== R('Subscriptions')) continue;
+    if (t.excluded || t.loan || t.amount >= 0 || !inCat(t, R('Subscriptions'))) continue;
     const k = placeKey(t.desc), s = by[k] || (by[k] = { key: k, name: tidyName(t.desc).replace(/\.(com|hu|net|io|tv)$/i, ''), pays: [], card: t.acct === 'kh' ? 'K&H card' : 'Revolut' });
     s.pays.push(t);
   }

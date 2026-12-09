@@ -7,7 +7,8 @@
 
 const ALL = '*';
 const budgets = () => state.budgets || (state.budgets = {});
-const hasBudgets = () => Object.keys(budgets()).some(c => c === ALL || kindOf(c) === 'expense');
+const budgetable = c => c === ALL || (kindOf(c) === 'expense' && !parentOf(c));
+const hasBudgets = () => Object.keys(budgets()).some(budgetable);
 const budgetLabel = c => (c === ALL ? 'All spending' : c);
 const daysIn = m => new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate();
 // Paid once or twice a month (rent, bills, subscriptions): an even daily pace means nothing for these.
@@ -26,7 +27,7 @@ function usualSpend(m) {
 // One row per budget for month m: spent, limit, pace (in the current month) and a status.
 function budgetRows(m) {
   const s = monthStats(m), today = todayISO(), cur = today.slice(0, 7) === m, D = daysIn(m), d = cur ? +today.slice(8, 10) : D;
-  return Object.entries(budgets()).filter(([c, lim]) => lim > 0 && (c === ALL || kindOf(c) === 'expense')).map(([c, limit]) => {
+  return Object.entries(budgets()).filter(([c, lim]) => lim > 0 && budgetable(c)).map(([c, limit]) => {
     const spent = Math.max(0, round2(c === ALL ? s.sp : s.byCat[c] || 0)), used = spent / limit, pace = d / D;
     const r = { cat: c, label: budgetLabel(c), limit, spent, used, pace, cur, daysLeft: D - d + 1 };
     r.status = spent > limit ? 'over' : used >= 0.85 || fast(r) ? 'warn' : 'ok';
@@ -73,7 +74,7 @@ function wireBudgetCard(root) {
 function openBudgetForm() {
   const m = todayISO().slice(0, 7), usual = usualSpend(m) || {}, b = budgets();
   const round = v => Math.max(1000, Math.ceil(v / 1000) * 1000);
-  const cats = state.categories.filter(c => c.kind === 'expense').map(c => c.name)
+  const cats = state.categories.filter(c => c.kind === 'expense' && !parentOf(c.name)).map(c => c.name)
     .sort((x, y) => (b[y] ? 1 : 0) - (b[x] ? 1 : 0) || (usual[y] || 0) - (usual[x] || 0) || x.localeCompare(y));
   const row = c => `<li><label for="bud-${esc(c)}"><b>${esc(budgetLabel(c))}</b>${usual[c] >= 500 ? `<button type="button" class="linkbtn small" data-fill="${esc(c)}">usually ${esc(fmt(usual[c]))}</button>` : '<span class="muted small">no spending lately</span>'}</label>
     <input type="text" inputmode="numeric" class="field budin" id="bud-${esc(c)}" data-cat="${esc(c)}" placeholder="No limit" value="${b[c] ? esc(group(b[c])) : ''}" autocomplete="off"></li>`;
@@ -155,7 +156,7 @@ function budgetSettingsHtml() {
    For a period of n months with data, each budget is n × its monthly limit. */
 function budgetReport(ms, n, byCat, sp) {
   if (!hasBudgets()) return [];
-  return Object.entries(budgets()).filter(([c, lim]) => lim > 0 && (c === ALL || kindOf(c) === 'expense')).map(([c, lim]) => {
+  return Object.entries(budgets()).filter(([c, lim]) => lim > 0 && budgetable(c)).map(([c, lim]) => {
     const spent = c === ALL ? sp : byCat[c] || 0, limit = lim * n;
     const overMonths = ms.filter(m => { const s = monthStats(m); return s.has && (c === ALL ? s.sp : s.byCat[c] || 0) > lim; }).length;
     return { cat: c, label: budgetLabel(c), spent, limit, overMonths };

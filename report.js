@@ -26,7 +26,7 @@ function placeKey(desc) {
 function places(txs) {
   const m = {};
   for (const { t, v } of txs) {
-    const k = placeKey(t.desc), p = m[k] || (m[k] = { key: k, names: {}, n: 0, sum: 0, cat: catOf(t) });
+    const k = placeKey(t.desc), p = m[k] || (m[k] = { key: k, names: {}, n: 0, sum: 0, cat: topOf(catOf(t)) });
     p.n++; p.sum += v; p.names[t.desc] = (p.names[t.desc] || 0) + 1;
   }
   return Object.values(m).map(p => ({ ...p, label: tidyName(Object.entries(p.names).sort((a, b) => b[1] - a[1] || a[0].length - b[0].length)[0][0]), avg: p.sum / p.n })).sort((a, b) => b.sum - a.sum);
@@ -78,13 +78,13 @@ function analyse(kind, key) {
   const txs = spendTxs(ms), allPlaces = places(txs);
   const seenBefore = k => state.txs.some(t => t.date < ms[0] + '-01' && t.date >= shiftDay(ms[0] + '-01', -120) && placeKey(t.desc) === k);
   const oneOffs = txs.filter(({ t, v }) => {
-    if (isEssential(catOf(t))) return false;
+    if (isEssential(topOf(catOf(t)))) return false;
     const k = placeKey(t.desc), p = allPlaces.find(x => x.key === k);
     return kind === 'month' ? v >= 30000 && v >= 0.15 * sp && !seenBefore(k) && p.n === 1
                             : v >= Math.max(50000, 0.05 * sp) && p.n === 1;
   }).sort((a, b) => b.v - a.v);
   const oneSum = oneOffs.reduce((a, x) => a + x.v, 0);
-  const oneByCat = {}; oneOffs.forEach(({ t, v }) => { const c = catOf(t); oneByCat[c] = (oneByCat[c] || 0) + v; });
+  const oneByCat = {}; oneOffs.forEach(({ t, v }) => { const c = topOf(catOf(t)); oneByCat[c] = (oneByCat[c] || 0) + v; });
   const regTxs = txs.filter(x => !oneOffs.includes(x)), regPlaces = places(regTxs);
 
   const cats = Object.entries(byCat).filter(([, v]) => v > 0.5).sort((a, b) => b[1] - a[1]).map(([c, v]) => {
@@ -102,11 +102,11 @@ function analyse(kind, key) {
   }).sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
 
   // Fees, foreign-currency card payments, subscriptions, cash, groceries
-  const feeTxs = txs.filter(({ t }) => catOf(t) === R('Bank fees'));
+  const feeTxs = txs.filter(({ t }) => inCat(t, R('Bank fees')));
   const fees = feeTxs.reduce((a, x) => a + x.v, 0);
   const transferFees = feeTxs.filter(({ t }) => /átutalás díj|transfer fee/i.test(t.desc)).length;
   const foreign = places(txs.filter(({ t }) => t.cardCur && t.acct === 'kh'));
-  const subs = places(txs.filter(({ t }) => catOf(t) === R('Subscriptions')));
+  const subs = places(txs.filter(({ t }) => inCat(t, R('Subscriptions'))));
   const cashRest = sum(s => s.cash.rest);
   const gro = (() => {
     const products = {}; let total = 0;
