@@ -6,7 +6,7 @@
    The PDF is drawn with jsPDF (report/, loaded on first use) and the Inter font, which has ő and ű. */
 
 const ESSENTIAL_DEFAULT = ['Bills & utilities'];
-const essentials = () => state.essential || ESSENTIAL_DEFAULT;
+const essentials = () => state.essential || ESSENTIAL_DEFAULT.map(R);
 const isEssential = c => essentials().includes(c);
 // "Go less often" only makes sense for optional spending: buying food less often doesn't mean eating less.
 const NOT_FREQUENCY = new Set(['Groceries', 'Transfers out', 'Other', 'Bank fees', 'Health & beauty']);
@@ -102,11 +102,11 @@ function analyse(kind, key) {
   }).sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
 
   // Fees, foreign-currency card payments, subscriptions, cash, groceries
-  const feeTxs = txs.filter(({ t }) => catOf(t) === 'Bank fees');
+  const feeTxs = txs.filter(({ t }) => catOf(t) === R('Bank fees'));
   const fees = feeTxs.reduce((a, x) => a + x.v, 0);
   const transferFees = feeTxs.filter(({ t }) => /átutalás díj|transfer fee/i.test(t.desc)).length;
   const foreign = places(txs.filter(({ t }) => t.cardCur && t.acct === 'kh'));
-  const subs = places(txs.filter(({ t }) => catOf(t) === 'Subscriptions'));
+  const subs = places(txs.filter(({ t }) => catOf(t) === R('Subscriptions')));
   const cashRest = sum(s => s.cash.rest);
   const gro = (() => {
     const products = {}; let total = 0;
@@ -165,11 +165,11 @@ const base0 = (r, p) => (r.base && r.base.places[p.key]) || null;
 function suggestions(r) {
   const n = r.n, out = [], usedCats = new Set();
   if (per(r.fees, n) >= 300) {
-    out.push({ title: 'Avoid bank fees', save: per(r.fees, n), cat: 'Bank fees',
+    out.push({ title: 'Avoid bank fees', save: per(r.fees, n), cat: R('Bank fees'),
       text: `You paid ${plainFmt(r.fees)} in bank fees.${r.transferFees ? ` ${r.transferFees === 1 ? 'One was' : r.transferFees + ' were'} for instant transfers from K&H; sending money from Revolut costs nothing.` : ''}` });
   }
   // A place you go often, in a category you can cut
-  for (const c of r.cats.filter(c => !c.essential && c.cat !== CASH && !NOT_FREQUENCY.has(c.cat) && c.perMonth >= 5000)) {
+  for (const c of r.cats.filter(c => !c.essential && c.cat !== CASH && !NOT_FREQUENCY.has(roleOf(c.cat)) && c.perMonth >= 5000)) {
     const p = c.places.find(p => per(p.n, n) >= 4 && per(p.sum, n) >= 4000);
     if (!p || usedCats.size >= 2) continue;
     usedCats.add(c.cat);

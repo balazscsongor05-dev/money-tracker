@@ -89,7 +89,7 @@ function savingsFlows() {
   for (const t of state.txs) {
     if (t.acct === 'savings') { // interest, per day
       for (const [date, a] of Object.entries(t.days || { [t.date]: t.amount })) { const v = toHuf(a, t.currency, date); if (v != null) out.push({ date, v }); }
-    } else if (!t.loan && catOf(t) === SAVINGS) { const v = hufOf(t); if (v != null) out.push({ date: t.date, v: -v }); }
+    } else if (!t.loan && catOf(t) === R(SAVINGS)) { const v = hufOf(t); if (v != null) out.push({ date: t.date, v: -v }); }
   }
   return out;
 }
@@ -423,7 +423,7 @@ function applyBankPdf(res) {
   // Transfers to and from the vaults are savings, not spending or income.
   for (const v of new Set(res.interest.map(x => x.vault))) {
     const kw = v.toLowerCase();
-    if (!state.rules.some(r => r.kw === kw)) state.rules.unshift({ kw, cat: SAVINGS });
+    if (!state.rules.some(r => r.kw === kw)) state.rules.unshift({ kw, cat: R(SAVINGS) });
   }
   if (res.owner && !state.owner) state.owner = res.owner;
   return out;

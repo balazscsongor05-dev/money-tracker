@@ -11,7 +11,7 @@ const hasBudgets = () => Object.keys(budgets()).some(c => c === ALL || kindOf(c)
 const budgetLabel = c => (c === ALL ? 'All spending' : c);
 const daysIn = m => new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate();
 // Paid once or twice a month (rent, bills, subscriptions): an even daily pace means nothing for these.
-const lumpy = c => c !== ALL && (c === 'Subscriptions' || isEssential(c));
+const lumpy = c => c !== ALL && (c === R('Subscriptions') || isEssential(c));
 const fast = r => r.cur && !lumpy(r.cat) && r.used > r.pace * 1.15 && r.used >= 0.3;
 const group = v => String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 const parseAmount = s => { const v = parseInt(String(s).replace(/[^\d]/g, ''), 10); return v > 0 ? v : 0; };

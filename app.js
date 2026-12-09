@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.20';
+const APP_VERSION = '1.21';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -67,7 +67,7 @@ const idb = (() => {
 })();
 
 function freshState() {
-  return { version: 4, txs: [], rules: DEFAULT_RULES.map(r => ({ ...r })), categories: DEFAULT_CATEGORIES.map(c => ({ ...c })), fx: {}, receipts: [], productRules: {}, loans: [],
+  return { version: 7, txs: [], rules: DEFAULT_RULES.map(r => ({ ...r })), categories: DEFAULT_CATEGORIES.map(c => ({ ...c, role: c.name })), fx: {}, receipts: [], productRules: {}, loans: [],
     savings: [], wallet: [], items: [], bankSnaps: [], owner: null, incomeVia: null, khPeriods: [] };
 }
 function migrate(s) {
@@ -103,8 +103,11 @@ function migrate(s) {
     for (const c of DEFAULT_CATEGORIES) if (!s.categories.some(x => x.name === c.name)) s.categories.push({ ...c });
   }
   if (!Array.isArray(s.khPeriods)) s.khPeriods = [];
+  if (s.version < 7) { // 1.21: built-in categories keep their job in the app when renamed
+    for (const c of s.categories) if (!c.role && DEFAULT_CATEGORIES.some(d => d.name === c.name)) c.role = c.name;
+  }
   if (!s.budgets || typeof s.budgets !== 'object' || Array.isArray(s.budgets)) s.budgets = {};
-  s.version = 6;
+  s.version = 7;
   return s;
 }
 let state = freshState();
@@ -143,7 +146,7 @@ const khCovers = d => state.khPeriods.some(p => p.from <= d && d <= p.to);
 function catOf(t) {
   if (t.loan) return LOAN_CAT; // lent / borrowed / repaid: not spending or income
   if (t.cat && kindOf(t.cat)) return t.cat;
-  if (t.acct === 'savings') return kindOf('Interest') ? 'Interest' : 'Other income'; // interest paid into a vault
+  if (t.acct === 'savings') return kindOf(R('Interest')) ? R('Interest') : 'Other income'; // interest paid into a vault
   if (t.type === 'EXCHANGE' && kindOf(IGN)) return IGN;
   // Money moving between your own accounts (top-ups, transfers in your own name). If your income arrives at your
   // other bank and you move it here, money in from there is your income (and money sent back takes it off).
@@ -152,7 +155,7 @@ function catOf(t) {
   if ((own || t.type === 'TOPUP') && t.acct !== 'kh' && state.incomeVia && kindOf(VIA) && !khCovers(t.date)) return VIA;
   if (own && kindOf(IGN)) return IGN;
   for (const r of state.rules) if (kwMatch(t.desc, r.kw) && kindOf(r.cat)) return r.cat;
-  const pick = (...names) => names.find(kindOf) || (t.amount > 0 ? 'Other income' : 'Other');
+  const pick = (...names) => names.map(R).find(kindOf) || (t.amount > 0 ? 'Other income' : 'Other');
   switch (t.type) {
     case 'ATM': return pick('Cash');
     case 'REFUND': case 'CARD_REFUND': return pick('Refunds');
@@ -922,7 +925,7 @@ function renderTxList() {
   // Receipts whose Revolut payment isn't imported yet (or that were paid in cash) are listed on their own.
   const txIds = new Set(state.txs.map(t => t.id));
   state.receipts.filter(r => r.date.startsWith(ui.month) && !(r.txId && txIds.has(r.txId)))
-    .filter(r => !ui.acctFilter && (!ui.catFilter || ui.catFilter === 'Groceries') && (!q || 'lidl'.includes(q) || itemHit(r)))
+    .filter(r => !ui.acctFilter && (!ui.catFilter || ui.catFilter === R('Groceries')) && (!q || 'lidl'.includes(q) || itemHit(r)))
     .forEach(r => rows.push({ r, date: r.date }));
   rows.sort((a, b) => b.date.localeCompare(a.date));
   // Costs paid in another month and spread over this one: their share for this month, listed first.
@@ -1065,12 +1068,13 @@ function renderSettings(view) {
         <button class="danger" id="clearBtn">Delete all transactions${state.receipts.length ? ' and receipts' : ''}</button>
       </div>
     </section>
+    ${categoriesCardHtml()}
     <section class="card rules">
       <h2>Category rules</h2>
-      <p class="muted small">A transaction goes into the category of the first rule whose keyword is in its description. Changing a category in Transactions, or sorting with “Sort them”, adds a rule for you. New categories can be made while sorting.</p>
+      <p class="muted small">A transaction goes into the category of the first rule whose keyword is in its description. Changing a category in Transactions, or sorting with “Sort them”, adds a rule for you. Each category's rules are also under Categories above.</p>
       <form id="ruleForm" class="stack">
         <input type="text" id="ruleKw" placeholder="Keyword, e.g. lidl" autocomplete="off" autocapitalize="none" required>
-        ${catSelect('Groceries', 'id="ruleCat"', 'field')}
+        ${catSelect(R('Groceries'), 'id="ruleCat"', 'field')}
         <button class="primary">Add rule</button>
       </form>
       <ul class="list rulelist">${state.rules.map((r, i) => `<li><span><b>${esc(r.kw)}</b> → ${esc(r.cat)}</span><button data-del="${i}" aria-label="Delete rule">✕</button></li>`).join('')}</ul>
@@ -1085,6 +1089,7 @@ function renderSettings(view) {
   $('#updBtn').onclick = e => checkForUpdate(e.target);
   wireRemindersCard(view);
   wireBudgetCard(view);
+  wireCategoriesCard(view);
   view.querySelectorAll('[data-ess]').forEach(b => b.onclick = () => {
     const c = b.dataset.ess, cur = essentials();
     state.essential = cur.includes(c) ? cur.filter(x => x !== c) : [...cur, c];
@@ -1105,7 +1110,7 @@ function renderSettings(view) {
     state.rules.unshift({ kw, cat: $('#ruleCat').value });
     save(); render(); toast(replaced ? 'Rule updated.' : 'Rule added.');
   };
-  $('#resetRules').onclick = () => { if (confirm('Replace your rules with the default list?')) { state.rules = DEFAULT_RULES.map(r => ({ ...r })); save(); render(); } };
+  $('#resetRules').onclick = () => { if (confirm('Replace your rules with the default list?')) { state.rules = DEFAULT_RULES.map(r => ({ ...r, cat: R(r.cat) })); save(); render(); } };
   view.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { state.rules.splice(+b.dataset.del, 1); save(); render(); });
 }
 
@@ -1185,7 +1190,7 @@ function openExpenseForm(t) {
 // A receipt with no Revolut payment that was paid in cash becomes a cash expense (and is linked to it).
 function payReceiptInCash(r) {
   const t = { id: newManualId(), type: 'MANUAL', manual: true, currency: BASE, pay: 'cash', date: r.date, amount: -r.total,
-    desc: 'Lidl', cat: kindOf('Groceries') === 'expense' ? 'Groceries' : 'Other' };
+    desc: 'Lidl', cat: kindOf(R('Groceries')) === 'expense' ? R('Groceries') : 'Other' };
   state.txs.push(t); state.txs.sort((a, b) => a.date.localeCompare(b.date));
   r.txId = t.id;
 }

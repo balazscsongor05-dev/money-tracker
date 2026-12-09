@@ -297,3 +297,10 @@ details.deleted summary { color: var(--muted); font-size: .9rem; cursor: pointer
 .budgetform label { display: flex; flex-direction: column; min-width: 0; }
 .budgetform .linkbtn { padding: 0; text-align: left; color: var(--series-1); }
 .budgetform .field { width: 9.5rem; flex: none; text-align: right; }
+
+/* Categories */
+.cathead { margin: .9rem 0 .2rem; text-transform: uppercase; letter-spacing: .03em; font-size: .72rem; }
+.catlist li { display: flex; justify-content: space-between; align-items: center; cursor: pointer; padding: .6rem 0; }
+.catmore { margin-top: .75rem; border-top: 1px solid var(--border); padding-top: .6rem; }
+.catmore summary { cursor: pointer; font-size: .92rem; }
+#cKind .chipbtn:disabled { opacity: .5; }
