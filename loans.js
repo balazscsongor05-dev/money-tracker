@@ -140,7 +140,7 @@ function openLoanForm({ dir, tx, loan } = {}) {
       <label>Date<input type="date" id="lDate" class="field" value="${esc(fromTx ? tx.date : editing ? loan.date : todayISO())}" ${fromTx || fixedAmount ? 'disabled' : ''}></label>
       <label>How<select id="lVia" class="field" ${fromTx || editing ? 'disabled' : ''}><option value="cash" ${!fromTx && (!editing || loan.via === 'cash') ? 'selected' : ''}>💵 Cash</option><option value="bank" ${fromTx || (editing && loan.via === 'bank') ? 'selected' : ''}>🏦 Bank transfer</option></select></label>
     </div>
-    ${!fromTx && !editing && hasAcct('kh') ? `<label class="small" id="lAcctBox" hidden>${dir === 'lent' ? 'From which account?' : 'Into which account?'}<select id="lAcct" class="field"><option value="revolut">Revolut</option><option value="kh">K&amp;H</option></select></label>` : ''}
+    ${!fromTx && !editing ? `<label class="small" id="lAcctBox" style="display:none;margin-top:.6rem">${dir === 'lent' ? 'From which account?' : 'Into which account?'}<select id="lAcct" class="field"><option value="revolut">Revolut</option><option value="kh">K&amp;H</option></select></label>` : ''}
     <p class="hint" id="lViaHint"></p>
     <label class="small" style="display:block;margin-top:.6rem">Pay-back deadline<input type="date" id="lDue" class="field" value="${esc(editing ? loan.due || '' : '')}"></label>
     ${dueChips()}
@@ -155,7 +155,7 @@ function openLoanForm({ dir, tx, loan } = {}) {
       : (dir === 'lent' ? 'Comes out of your cash, not counted as spending.' : 'Goes into your cash, not counted as income.');
   };
   const acctBox = $('#lAcctBox');
-  const viaChanged = () => { viaHint(); if (acctBox) acctBox.hidden = $('#lVia').value !== 'bank'; };
+  const viaChanged = () => { viaHint(); if (acctBox) acctBox.style.display = $('#lVia').value === 'bank' ? 'block' : 'none'; };
   viaChanged(); $('#lVia').onchange = viaChanged;
   s.querySelectorAll('[data-dir]').forEach(b => b.onclick = () => {
     dir = b.dataset.dir; s.querySelectorAll('[data-dir]').forEach(x => x.classList.toggle('on', x === b));
