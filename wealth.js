@@ -71,13 +71,13 @@ function bankAt(d, acct = 'revolut') {
   }
   // Money you said went by Revolut transfer but no statement shows yet moves the balance right away. Once a statement
   // reaches past that day, its balance already has the real transfer in it, so the pending one drops out by itself.
-  const pending = acct === 'revolut' && baseFrom ? pendingBankAt(d, baseFrom) : 0;
+  const pending = baseFrom ? pendingBankAt(d, baseFrom, acct) : 0;
   if (pending) total += pending;
   return known ? { v: total, asOf, missing, byHand, pending } : (missing ? { v: null, missing } : null);
 }
-function pendingBankAt(d, after) {
+function pendingBankAt(d, after, acct) {
   let v = 0;
-  for (const l of state.loans) if (l.via === 'bank' && !l.txId && l.date > after && l.date <= d) v += isLent(l) ? -l.amount : l.amount;
+  for (const l of state.loans) if (l.via === 'bank' && !l.txId && loanAcct(l) === acct && l.date > after && l.date <= d) v += isLent(l) ? -l.amount : l.amount;
   return v;
 }
 

@@ -29,6 +29,8 @@ function dueLabel(l) {
 const isOverdue = l => loanOpen(l) && l.due && daysUntil(l.due) < 0;
 const loanTitle = l => isLent(l) ? `${l.person} owes you` : `You owe ${l.person}`;
 const people = () => [...new Set(state.loans.map(l => l.person))].sort((a, b) => a.localeCompare(b));
+const loanAcct = l => l.acct || 'revolut';
+const acctName = a => a === 'kh' ? 'K&H' : 'Revolut';
 const newLoanId = () => 'loan|' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 // The name in a bank transfer ("To KOVÁCS ANNA", "From Anna Kovacs"): every part of the person's name must appear.
@@ -43,10 +45,10 @@ function loanSuggestions() {
   const out = [], free = t => !t.manual && !t.loan && !t.excluded;
   for (const l of state.loans) {
     const dismissed = new Set(l.dismissed || []);
-    // A loan recorded as "by Revolut transfer" before the statement was imported: find that transfer.
+    // A loan recorded as "by bank transfer" before the statement was imported: find that transfer.
     if (l.via === 'bank' && !l.txId) {
       const want = isLent(l) ? -l.amount : l.amount;
-      const t = state.txs.find(t => free(t) && !dismissed.has(t.id) && hufOf(t) === want && Math.abs(daysUntil(t.date) - daysUntil(l.date)) <= 7);
+      const t = state.txs.find(t => free(t) && acctOf(t) === loanAcct(l) && !dismissed.has(t.id) && hufOf(t) === want && Math.abs(daysUntil(t.date) - daysUntil(l.date)) <= 7);
       if (t) out.push({ kind: 'source', l, t });
     }
     if (!loanOpen(l)) continue;
@@ -136,8 +138,9 @@ function openLoanForm({ dir, tx, loan } = {}) {
     <label class="amountbox" style="margin-top:.6rem"><span>Amount</span><input id="lAmount" type="text" inputmode="numeric" autocomplete="off" placeholder="0" value="${amountVal}" ${fixedAmount ? 'disabled' : ''}><span>Ft</span></label>
     <div class="row2 small">
       <label>Date<input type="date" id="lDate" class="field" value="${esc(fromTx ? tx.date : editing ? loan.date : todayISO())}" ${fromTx || fixedAmount ? 'disabled' : ''}></label>
-      <label>How<select id="lVia" class="field" ${fromTx || editing ? 'disabled' : ''}><option value="cash" ${!fromTx && (!editing || loan.via === 'cash') ? 'selected' : ''}>💵 Cash</option><option value="bank" ${fromTx || (editing && loan.via === 'bank') ? 'selected' : ''}>Revolut transfer</option></select></label>
+      <label>How<select id="lVia" class="field" ${fromTx || editing ? 'disabled' : ''}><option value="cash" ${!fromTx && (!editing || loan.via === 'cash') ? 'selected' : ''}>💵 Cash</option><option value="bank" ${fromTx || (editing && loan.via === 'bank') ? 'selected' : ''}>🏦 Bank transfer</option></select></label>
     </div>
+    ${!fromTx && !editing && hasAcct('kh') ? `<label class="small" id="lAcctBox" hidden>${dir === 'lent' ? 'From which account?' : 'Into which account?'}<select id="lAcct" class="field"><option value="revolut">Revolut</option><option value="kh">K&amp;H</option></select></label>` : ''}
     <p class="hint" id="lViaHint"></p>
     <label class="small" style="display:block;margin-top:.6rem">Pay-back deadline<input type="date" id="lDue" class="field" value="${esc(editing ? loan.due || '' : '')}"></label>
     ${dueChips()}
@@ -148,13 +151,16 @@ function openLoanForm({ dir, tx, loan } = {}) {
   amount.oninput();
   const viaHint = () => {
     $('#lViaHint').textContent = fromTx || editing ? '' : $('#lVia').value === 'bank'
-      ? 'Comes off your Revolut balance in Wealth right away. When you import the statement, the app asks you to confirm the transfer.'
+      ? `${dir === 'lent' ? 'Comes off' : 'Goes onto'} your bank balance in Wealth right away. When you import the statement, the app asks you to confirm the transfer.`
       : (dir === 'lent' ? 'Comes out of your cash, not counted as spending.' : 'Goes into your cash, not counted as income.');
   };
-  viaHint(); $('#lVia').onchange = viaHint;
+  const acctBox = $('#lAcctBox');
+  const viaChanged = () => { viaHint(); if (acctBox) acctBox.hidden = $('#lVia').value !== 'bank'; };
+  viaChanged(); $('#lVia').onchange = viaChanged;
   s.querySelectorAll('[data-dir]').forEach(b => b.onclick = () => {
     dir = b.dataset.dir; s.querySelectorAll('[data-dir]').forEach(x => x.classList.toggle('on', x === b));
     $('#lPersonLbl').firstChild.textContent = dir === 'lent' ? 'Who did you lend to?' : 'Who lent you money?'; viaHint();
+    if (acctBox) acctBox.firstChild.textContent = dir === 'lent' ? 'From which account?' : 'Into which account?';
   });
   s.querySelectorAll('[data-repay]').forEach(b => b.onclick = () => {
     const l = repayOf[+b.dataset.repay];
@@ -179,7 +185,8 @@ function openLoanForm({ dir, tx, loan } = {}) {
       }
     } else {
       var l = { id: newLoanId(), dir, person, amount: amt, date, due, note: $('#lNote').value.trim(), via: fromTx ? 'bank' : $('#lVia').value, txId: null, payments: [], forgiven: null, dismissed: [] };
-      if (fromTx) { l.txId = tx.id; tx.loan = l.id; }
+      if (fromTx) { l.txId = tx.id; tx.loan = l.id; if (acctOf(tx) !== 'revolut') l.acct = acctOf(tx); }
+      else if (l.via === 'bank' && acctBox && $('#lAcct').value !== 'revolut') l.acct = $('#lAcct').value;
       else if (l.via === 'cash') l.txId = cashTx(l, dir === 'lent' ? -amt : amt, date, dir === 'lent' ? `Lent to ${person}` : `Borrowed from ${person}`).id;
       state.loans.push(l);
     }
@@ -201,7 +208,7 @@ function openRepaymentForm(l) {
       <label>Date<input type="date" id="pDate" class="field" value="${todayISO()}"></label>
       <label>How<select id="pVia" class="field"><option value="cash">💵 Cash</option>${cands.map((t, i) => `<option value="${i}">${esc(dayLabel(t.date))} · ${esc(fmt(Math.abs(hufOf(t))))} · ${esc(t.desc.slice(0, 28))}</option>`).join('')}</select></label>
     </div>
-    <p class="hint">${cands.length ? 'Pick the Revolut transfer if it was paid that way.' : 'Paid by Revolut transfer? Import the statement: the app will spot the transfer by the name and ask you.'}</p>
+    <p class="hint">${cands.length ? 'Pick the bank transfer if it was paid that way.' : 'Paid by bank transfer? Import the statement: the app will spot the transfer by the name and ask you.'}</p>
     <div class="row2 sticky-actions"><button id="pCancel">Cancel</button><button class="primary" id="pSave">Save</button></div>`);
   const amount = $('#pAmount');
   amount.oninput = () => { amount.value = amount.value.replace(/[^\d]/g, '').replace(/\B(?=(\d{3})+(?!\d))/g, ' '); };
@@ -230,8 +237,8 @@ function openLoanDetail(l) {
     <p class="small ${isOverdue(l) ? 'overdue' : 'muted'}">${esc(dueLabel(l))}${l.due && loanOpen(l) ? ` (${esc(dayLabel(l.due))})` : ''}</p>
     ${l.note ? `<p class="small">${esc(l.note)}</p>` : ''}
     <ul class="list history">
-      <li><div><div class="desc">${lent ? 'Lent' : 'Borrowed'}</div><div class="meta">${esc(dayLabel(l.date))} · ${l.via === 'cash' ? '💵 cash' : l.txId ? 'Revolut transfer' : 'Revolut transfer, not imported yet'}</div></div><span class="amt">${esc(fmt(l.amount))}</span></li>
-      ${l.payments.map((p, i) => `<li><div><div class="desc">Paid back</div><div class="meta">${esc(dayLabel(p.date))} · ${p.via === 'cash' ? '💵 cash' : 'Revolut transfer'} <button class="linkbtn danger" data-delpay="${i}">remove</button></div></div><span class="amt pos">−${esc(fmt(p.amount))}</span></li>`).join('')}
+      <li><div><div class="desc">${lent ? 'Lent' : 'Borrowed'}</div><div class="meta">${esc(dayLabel(l.date))} · ${l.via === 'cash' ? '💵 cash' : `${acctName(loanAcct(l))} transfer${l.txId ? '' : ', not imported yet'}`}</div></div><span class="amt">${esc(fmt(l.amount))}</span></li>
+      ${l.payments.map((p, i) => `<li><div><div class="desc">Paid back</div><div class="meta">${esc(dayLabel(p.date))} · ${p.via === 'cash' ? '💵 cash' : 'bank transfer'} <button class="linkbtn danger" data-delpay="${i}">remove</button></div></div><span class="amt pos">−${esc(fmt(p.amount))}</span></li>`).join('')}
       ${l.forgiven ? `<li><div><div class="desc">Forgiven</div><div class="meta">${esc(dayLabel(l.forgiven.date))} · counted as ${lent ? 'spending (Other)' : 'income (Other income)'} <button class="linkbtn" id="unforgive">undo</button></div></div><span class="amt">−${esc(fmt(l.forgiven.amount))}</span></li>` : ''}
     </ul>
     <div class="stack" style="margin-top:.75rem">
