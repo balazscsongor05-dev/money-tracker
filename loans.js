@@ -148,7 +148,7 @@ function openLoanForm({ dir, tx, loan } = {}) {
   amount.oninput();
   const viaHint = () => {
     $('#lViaHint').textContent = fromTx || editing ? '' : $('#lVia').value === 'bank'
-      ? 'When you import the Revolut statement, the app will ask you to confirm the transfer.'
+      ? 'Comes off your Revolut balance in Wealth right away. When you import the statement, the app asks you to confirm the transfer.'
       : (dir === 'lent' ? 'Comes out of your cash, not counted as spending.' : 'Goes into your cash, not counted as income.');
   };
   viaHint(); $('#lVia').onchange = viaHint;

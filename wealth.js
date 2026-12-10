@@ -45,7 +45,7 @@ function bankAt(d, acct = 'revolut') {
   state.txs.forEach((t0, i) => { if (isBankTx(t0) && acctOf(t0) === acct) { const t = t0.bdate ? { ...t0, date: t0.bdate } : t0; (byCur[t.currency] || (byCur[t.currency] = [])).push({ t, i }); } });
   const snaps = (state.bankSnaps || []).filter(s => (s.acct || 'revolut') === acct);
   for (const s of snaps) (byCur[s.cur] || (byCur[s.cur] = []));
-  let total = 0, asOf = null, known = false, missing = false, byHand = false;
+  let total = 0, asOf = null, known = false, missing = false, byHand = false, baseFrom = null;
   for (const [cur, list] of Object.entries(byCur)) {
     // Last known balance on or before d. On a day with several transactions, the last one is the one nothing follows.
     const pts = list.filter(({ t }) => t.bal != null && t.date <= d);
@@ -64,11 +64,21 @@ function bankAt(d, acct = 'revolut') {
     else { if (list.some(({ t }) => t.date <= d)) missing = true; continue; }
     // Transactions after that without a balance (older imports) still move it.
     for (const { t, i } of list) if (t.bal == null && t.date <= d && (t.date > from || (t.date === from && i > fromIdx && fromIdx >= 0))) v += t.amount;
+    if (cur === BASE) baseFrom = from;
     const h = toHuf(v, cur, d);
     if (h == null) { missing = true; continue; }
     if (Math.abs(v) > 0.5 || cur === BASE) { total += h; known = true; if (!asOf || from > asOf) asOf = from; }
   }
-  return known ? { v: total, asOf, missing, byHand } : (missing ? { v: null, missing } : null);
+  // Money you said went by Revolut transfer but no statement shows yet moves the balance right away. Once a statement
+  // reaches past that day, its balance already has the real transfer in it, so the pending one drops out by itself.
+  const pending = acct === 'revolut' && baseFrom ? pendingBankAt(d, baseFrom) : 0;
+  if (pending) total += pending;
+  return known ? { v: total, asOf, missing, byHand, pending } : (missing ? { v: null, missing } : null);
+}
+function pendingBankAt(d, after) {
+  let v = 0;
+  for (const l of state.loans) if (l.via === 'bank' && !l.txId && l.date > after && l.date <= d) v += isLent(l) ? -l.amount : l.amount;
+  return v;
 }
 
 /* ---------- Paid in advance: the not-yet-used part of costs spread over months ---------- */
@@ -109,6 +119,12 @@ function cashFlows() {
     else if (!t.manual && v < 0 && catOf(t) === CASH) out.push({ date: t.date, v: -v });
   }
   return out;
+}
+
+function loanCashAt(d) {
+  let v = 0;
+  for (const t of state.txs) if (t.loan && t.manual && t.pay === 'cash' && !t.excluded && t.date <= d) v += hufOf(t) || 0;
+  return v;
 }
 
 /* ---------- Investments and other items ---------- */
@@ -162,7 +178,10 @@ function balanceSheet(d) {
   if (hasAcct('kh')) rows.push({ key: 'bank:kh', side: 'a', label: 'K&H account', ...(bankAt(d, 'kh') || { v: null }) });
   const sav = anchoredAt(savingsSnaps(), savingsFlows(), d, true);
   if (sav || state.savings.length) rows.push({ key: 'savings', side: 'a', label: 'Savings vaults', ...(sav || { v: null }) });
-  const wal = anchoredAt(state.wallet, cashFlows(), d, false);
+  let wal = anchoredAt(state.wallet, cashFlows(), d, false);
+  // Wallet never counted: still take off cash you lent (and add cash you borrowed or got back), so a loan alone
+  // can't make you look richer.
+  if (!wal) { const lv = loanCashAt(d); if (lv) wal = { v: lv, loanOnly: true }; }
   rows.push({ key: 'cash', side: 'a', label: 'Cash', ...(wal || { v: null }) });
   for (const it of state.items.filter(i => i.type === 'invest')) {
     const x = itemAt(it, d, inv.per[it.id]);
@@ -192,7 +211,8 @@ function wealthMonths() {
   return out;
 }
 const asOfText = r => {
-  if (r.key.startsWith('bank')) return r.asOf ? `${r.byHand ? 'set by you' : 'last balance'} ${dayLabel(r.asOf)}` : 'tap to enter, or import a statement';
+  if (r.key.startsWith('bank')) return r.asOf ? `${r.byHand ? 'set by you' : 'last balance'} ${dayLabel(r.asOf)}${r.pending ? `, ${r.pending > 0 ? '+' : '−'}${fmt(Math.abs(r.pending))} loan transfer not on a statement yet` : ''}` : 'tap to enter, or import a statement';
+  if (r.key === 'cash' && r.loanOnly) return `cash ${r.v < 0 ? 'lent out' : 'from loans'}; tap to count your wallet`;
   if (r.key === 'cash') return r.asOf ? `counted ${dayLabel(r.asOf)}${Math.round(r.since) ? `, ${r.since > 0 ? '+' : '−'}${fmt(Math.abs(r.since))} since` : ''}` : 'tap to count your wallet';
   if (r.key === 'lent' || r.key === 'owe') return 'open loans';
   if (r.key === 'invest') return 'money put in, not its value';
