@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.25';
+const APP_VERSION = '1.26';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -656,6 +656,12 @@ function renderOverview(view) {
     ${reportButtonsHtml(ui.month, ui.month.slice(0, 4))}
     ${viaQuestionHtml()}
     ${comingUpHtml()}
+    <section class="card hero">
+      <p class="hero-label">${s.net >= 0 ? 'Kept in' : 'Overspent in'} ${esc(monthLabel(ui.month))}</p>
+      <p class="hero-big">${esc(fmt(Math.abs(s.net)))}</p>
+      ${s.inc > 0 ? `<div class="hero-bar"><i style="width:${Math.min(100, Math.round(s.sp / s.inc * 100))}%"></i></div>` : ''}
+      <div class="hero-row"><span>Spent ${esc(fmt(s.sp))}</span><span>Income ${esc(fmt(s.inc))}</span></div>
+    </section>
     <p class="summary">${sum}</p>
     <div class="tiles">
       <div class="tile"><div class="label">Income</div><div class="value">${esc(fmt(s.inc))}</div>${deltaHtml(s.inc, p.has ? p.inc : null, true, prevLabel)}</div>

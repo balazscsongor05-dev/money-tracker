@@ -1,19 +1,21 @@
 :root {
   color-scheme: light;
-  --page: #f9f9f9; --surface: #ffffff; --text: #191919; --muted: #666666;
-  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,.10);
-  --series-1: #257de0; --series-2: #f47230;
-  --good: #006c10; --bad: #dc3c3d; --hover: rgba(11,11,11,.05);
-  --bar: rgba(249,249,249,.92);
+  --page: #f5f3ec; --surface: #ffffff; --text: #17231e; --muted: #5e6b64;
+  --grid: #e6e1cf; --axis: #cfc8b0; --border: rgba(60,50,10,.12);
+  --series-1: #1f7a57; --series-2: #d99a12;
+  --good: #17704c; --bad: #b23a34; --hover: rgba(15,77,58,.07);
+  --bar: rgba(245,243,236,.92);
+  --brand: #0f4d3a; --gold: #f2c94c; --on-gold: #0f4d3a; --hero: #0f4d3a;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --page: #0b0b0b; --surface: #191919; --text: #efefef; --muted: #9c9c9c;
-    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,.10);
-    --series-1: #338ced; --series-2: #e76624;
-    --good: #53c556; --bad: #eb6263; --hover: rgba(255,255,255,.07);
-    --bar: rgba(11,11,11,.92);
+    --page: #0c1a15; --surface: #13261f; --text: #eef3ef; --muted: #9db0a6;
+    --grid: #22382f; --axis: #34503f; --border: rgba(255,255,255,.10);
+    --series-1: #3fb27f; --series-2: #f2c94c;
+    --good: #53c58a; --bad: #f07067; --hover: rgba(255,255,255,.07);
+    --bar: rgba(12,26,21,.92);
+    --brand: #3fb27f; --hero: #145a44;
   }
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -21,7 +23,7 @@ html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0; background: var(--page); color: var(--text); line-height: 1.45;
   font-family: -apple-system, system-ui, "Segoe UI", sans-serif;
-  padding-bottom: calc(66px + env(safe-area-inset-bottom));
+  padding-bottom: calc(74px + env(safe-area-inset-bottom));
 }
 
 /* Header */
@@ -31,7 +33,7 @@ body {
   background: var(--bar); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--border);
 }
-.title { font-weight: 700; font-size: 1.3rem; }
+.title { font-weight: 800; font-size: 1.4rem; letter-spacing: -.02em; }
 #monthNav { display: flex; align-items: center; gap: .2rem; }
 #monthNav button { width: 34px; height: 34px; padding: 0; border-radius: 50%; border: none; background: var(--hover); font-size: 1.2rem; line-height: 1; }
 #monthNav button:disabled { opacity: .3; }
@@ -42,7 +44,7 @@ body {
 
 /* Layout */
 main { padding: 1rem; max-width: 720px; margin: 0 auto; }
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 1rem; margin-bottom: 1rem; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 1rem; margin-bottom: 1rem; }
 h2 { font-size: 1rem; margin: 0 0 .75rem; }
 p { margin: 0 0 .75rem; }
 .muted { color: var(--muted); }
@@ -52,7 +54,7 @@ p { margin: 0 0 .75rem; }
 
 /* Tiles */
 .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; margin-bottom: 1rem; }
-.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: .8rem .9rem; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: .8rem .9rem; }
 .tile .label { font-size: .8rem; color: var(--muted); }
 .tile .value { font-size: 1.25rem; font-weight: 650; margin: .1rem 0; overflow-wrap: anywhere; }
 .delta { font-size: .78rem; color: var(--muted); }
@@ -65,8 +67,9 @@ p { margin: 0 0 .75rem; }
   border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom);
 }
 .tabs a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: .45rem 0 .4rem; color: var(--muted); text-decoration: none; font-size: .68rem; }
-.tabs a.active { color: var(--series-1); }
-.tabs svg { width: 24px; height: 24px; }
+.tabs a.active { color: var(--brand); font-weight: 700; }
+.tabs svg { width: 24px; height: 24px; padding: 3px 10px; box-sizing: content-box; border-radius: 15px; }
+.tabs a.active svg { background: var(--gold); color: var(--on-gold); }
 
 /* Controls */
 button, .btn {
@@ -74,8 +77,8 @@ button, .btn {
   border: 1px solid var(--border); border-radius: 12px; padding: .7rem 1rem; cursor: pointer;
 }
 button:active { background: var(--hover); }
-.primary { background: var(--series-1); color: #fff; border-color: transparent; font-weight: 600; }
-.primary:active { background: var(--series-1); filter: brightness(1.1); }
+.primary { background: var(--hero); color: #fff; border-color: transparent; font-weight: 700; }
+.primary:active { background: var(--hero); filter: brightness(1.15); }
 .danger { color: var(--bad); }
 .stack { display: flex; flex-direction: column; gap: .5rem; }
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
@@ -127,7 +130,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 
 /* Toast */
 #toast {
-  position: fixed; left: 1rem; right: 1rem; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 20;
+  position: fixed; left: 1rem; right: 1rem; bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 20;
   background: var(--text); color: var(--page); padding: .8rem 1rem; border-radius: 12px; font-size: .9rem;
   box-shadow: 0 6px 24px rgba(0,0,0,.25); max-width: 560px; margin: 0 auto;
 }
@@ -306,3 +309,65 @@ details.deleted summary { color: var(--muted); font-size: .9rem; cursor: pointer
 #cKind .chipbtn:disabled { opacity: .5; }
 .catlist li.subcat { padding-left: 1.1rem; font-size: .95rem; }
 .splitlist li { cursor: pointer; }
+
+/* Green and gold hero cards (Overview, Wealth) */
+.hero {
+  position: relative; overflow: hidden; color: #fff; border: none; padding: 1.15rem 1.2rem 1.2rem;
+  background: var(--hero) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='200' viewBox='0 0 260 200'%3E%3Cg fill='none' stroke='%23f2c94c' stroke-width='3' opacity='.16'%3E%3Ccircle cx='200' cy='40' r='24'/%3E%3Ccircle cx='238' cy='120' r='16'/%3E%3Ccircle cx='40' cy='150' r='18'/%3E%3C/g%3E%3Cg fill='%23f2c94c' opacity='.16' font-family='sans-serif' font-weight='800' text-anchor='middle'%3E%3Ctext x='200' y='50' font-size='28'%3E$%3C/text%3E%3Ctext x='238' y='126' font-size='15'%3EFt%3C/text%3E%3Ctext x='40' y='157' font-size='20'%3E$%3C/text%3E%3Ctext x='120' y='190' font-size='30'%3E$%3C/text%3E%3Ctext x='30' y='48' font-size='22'%3E$%3C/text%3E%3C/g%3E%3C/svg%3E") repeat;
+}
+.hero p { margin: 0; position: relative; }
+.hero-label { font-size: .78rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--gold); }
+.hero-big { font-size: 2.3rem; font-weight: 800; letter-spacing: -.02em; margin: .1rem 0 .7rem !important; font-variant-numeric: tabular-nums; }
+.hero-bar { position: relative; height: 10px; border-radius: 6px; background: rgba(255,255,255,.18); overflow: hidden; }
+.hero-bar i { display: block; height: 100%; border-radius: 6px; background: var(--gold); }
+.hero-row { position: relative; display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin-top: .5rem; font-size: .85rem; color: #d9e8e0; }
+.hero-row b { color: #fff; }
+.hero-link { border: none; background: none; color: #d9e8e0; padding: .3rem 0; font-size: .85rem; }
+.hero-btn { position: relative; width: 100%; margin-top: .2rem; background: var(--gold); color: #0f4d3a; border: none; font-weight: 700; }
+.hero-msg { margin-top: .9rem !important; padding: .6rem .75rem; border-radius: 14px; background: rgba(242,201,76,.2); font-size: .9rem; }
+.hero-msg.down { background: rgba(255,120,110,.22); }
+.piggycard { text-align: center; }
+.piggycard .hero-row, .piggycard .hero-bar { text-align: left; }
+.piggy { position: relative; width: 220px; max-width: 70%; margin: 0 auto; cursor: pointer; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.pig-svg { display: block; width: 100%; height: auto; overflow: visible; }
+.hero-hint { font-size: .75rem; color: #a9c7b8; margin: .1rem 0 .6rem !important; }
+
+/* Piggy animations */
+.pig-svg [class] { transform-box: fill-box; }
+@keyframes pigCoin { 0%, 15% { transform: translateY(-10px) } 60%, 100% { transform: translateY(26px) } }
+.pig-coin { animation: pigCoin 2.4s ease-in infinite; }
+@keyframes pigBounce { 0%, 100% { transform: translateY(0) rotate(0) } 20% { transform: translateY(-14px) rotate(-4deg) } 40% { transform: translateY(0) } 60% { transform: translateY(-10px) rotate(3deg) } 80% { transform: translateY(0) } }
+.pig-bounce { animation: pigBounce .9s ease-in-out 2; transform-origin: 50% 100%; }
+@keyframes pigBreathe { 0%, 100% { transform: scale(1, 1) } 50% { transform: scale(1.015, 1.03) } }
+.pig-idle { animation: pigBreathe 2.8s ease-in-out infinite; transform-origin: 50% 100%; }
+@keyframes pigBlink { 0%, 92%, 100% { transform: scaleY(1) } 95% { transform: scaleY(.1) } }
+.blink { animation: pigBlink 4.2s infinite; transform-origin: center; }
+@keyframes pigWiggle { 0%, 80%, 100% { transform: rotate(0) } 85% { transform: rotate(-9deg) } 90% { transform: rotate(6deg) } 95% { transform: rotate(-4deg) } }
+.ear-wiggle { animation: pigWiggle 3.6s ease-in-out infinite; }
+.pig-ear2 { animation-delay: .25s; }
+.ear-droop { transform: rotate(-24deg); }
+@keyframes pigWag { 0%, 100% { transform: rotate(0) } 50% { transform: rotate(14deg) } }
+.pig-tail { animation: pigWag 1.4s ease-in-out infinite; transform-origin: 0% 100%; }
+@keyframes pigAppear { from { opacity: 0; transform: translateY(8px) } to { opacity: 1; transform: none } }
+.pig-appear { animation: pigAppear .5s ease-out both; }
+@keyframes pigSaw { from { transform: translateX(-14px) } to { transform: translateX(12px) } }
+.pig-bow { animation: pigSaw .55s ease-in-out infinite alternate; }
+@keyframes pigNote { 0% { transform: translate(0, 0); opacity: 0 } 20% { opacity: 1 } 100% { transform: translate(-18px, -46px); opacity: 0 } }
+.pig-note { animation: pigNote 2.2s ease-out infinite; }
+@keyframes pigPenny { 0% { transform: translateY(0) } 80% { transform: translateY(150px) } 90% { transform: translateY(144px) } 100% { transform: translateY(150px) } }
+@keyframes pigPennyShow { to { opacity: 1 } }
+.pig-penny { opacity: 0; animation: pigPenny .8s ease-in 2.4s forwards, pigPennyShow .01s 2.4s forwards; }
+@keyframes pigTear { 0% { transform: translateY(0); opacity: 0 } 15% { opacity: 1 } 100% { transform: translateY(46px); opacity: 0 } }
+.pig-tear { opacity: 0; animation: pigTear 2.6s ease-in 1.2s forwards; }
+@keyframes oinkPop { 0% { transform: scale(.3); opacity: 0 } 15% { transform: scale(1.08); opacity: 1 } 25% { transform: scale(1) } 85% { opacity: 1 } 100% { opacity: 0 } }
+.oink { position: absolute; left: -8%; top: 2%; background: #fff; color: #3a2030; border-radius: 16px; padding: .35rem .75rem; font-weight: 800; font-size: .95rem; box-shadow: 0 4px 14px rgba(0,0,0,.2); pointer-events: none; white-space: nowrap; animation: oinkPop 1.9s ease-out forwards; transform-origin: 80% 100%; }
+
+/* Dollar rain */
+.rain { position: fixed; inset: 0; z-index: 30; pointer-events: none; overflow: hidden; transition: opacity .5s; }
+.rain.done { opacity: 0; }
+@keyframes rainFall { from { transform: translateY(-60px) rotate(var(--rot)) } to { transform: translateY(110vh) rotate(calc(var(--rot) * -1)) } }
+.rain span { position: absolute; top: 0; display: flex; align-items: center; justify-content: center; font-weight: 800; box-shadow: 0 2px 6px rgba(0,0,0,.15);
+  animation: rainFall 2.4s linear infinite backwards; }
+.rain .bill { width: 42px; height: 22px; border-radius: 4px; background: #2e8b57; border: 2px solid #1f6b42; color: #e7f5ec; font-size: 13px; }
+.rain .coin { width: 24px; height: 24px; border-radius: 50%; background: #f5b82e; border: 2px solid #d99a12; color: #8a5a00; font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { .pig-idle, .blink, .ear-wiggle, .pig-tail, .pig-coin { animation: none; } }

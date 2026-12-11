@@ -232,10 +232,9 @@ function renderWealth(view) {
   const prevEnd = ms.length > 1 ? balanceSheet(monthEnd(ms[ms.length - 2])) : null;
   const line = r => `<li class="bsrow" data-bs="${esc(r.key)}"><span class="bslabel">${esc(r.label)}<small class="muted">${esc(asOfText(r))}</small></span><b class="${r.v == null ? 'muted' : ''}">${r.v == null ? '–' : esc(fmt(r.side === 'l' ? -r.v : r.v))}</b></li>`;
   view.innerHTML = (ms.length ? `
+    ${piggyCardHtml(bs, prevEnd, ms)}
     <section class="card networth">
-      <p class="muted small">Net worth today</p>
-      <p class="big">${esc(fmt(bs.net))}</p>
-      ${prevEnd ? `<p class="small">${deltaHtml(bs.net, prevEnd.net, true, 'end of ' + monthLabel(ms[ms.length - 2], 'short'))}</p>` : ''}
+      <h2>Net worth, month by month</h2>
       <div id="nwChart" class="chart"></div>
     </section>
     <section class="card">
@@ -257,6 +256,7 @@ function renderWealth(view) {
   renderLoansSection($('#loans'));
   if (!ms.length) return;
   netWorthChart($('#nwChart'), ms.slice(-6));
+  wirePiggyCard(view, bs, prevEnd);
   const w = $('#bswrap'); w.scrollLeft = w.scrollWidth;
   $('#addItem').onclick = () => openItemForm(null);
   view.querySelectorAll('[data-bs]').forEach(li => li.onclick = () => {
@@ -270,6 +270,52 @@ function renderWealth(view) {
     else if (k === 'prepaid') toast(`Payments you spread over months (${state.txs.filter(t => t.spread && !t.excluded).map(t => esc(t.desc)).join(', ')}): the part for the months still to come.`);
     else if (r && r.item) openItemForm(r.item);
   });
+}
+
+/* ---------- Piggy bank card (piggy.js draws the pig) ---------- */
+const goalOf = () => (state.goal > 0 ? state.goal : null);
+function piggyInfo(bs, prevEnd) {
+  const goal = goalOf(), diff = prevEnd ? bs.net - prevEnd.net : null;
+  return { goal, diff, f: goal ? Math.max(0, Math.min(1, bs.net / goal)) : 0.5, mood: diff != null && diff < 0 ? 'sad' : 'happy' };
+}
+function piggyCardHtml(bs, prevEnd, ms) {
+  const { goal, diff, f } = piggyInfo(bs, prevEnd), since = ms.length > 1 ? 'the end of ' + monthLabel(ms[ms.length - 2]) : '';
+  const msg = goal && bs.net >= goal ? 'You reached your goal! Time to set a new one.'
+    : diff == null || Math.round(diff) === 0 ? (goal ? 'Feed your piggy: it gets fatter as you get closer to your goal.' : 'Set a goal and watch your piggy get fatter as you get closer.')
+    : diff > 0 ? `+${fmt(diff)} since ${since}. You are getting closer to your goal!`
+    : `−${fmt(-diff)} since ${since}. Your piggy misses those coins.`;
+  return `<section class="card hero piggycard">
+    <div class="piggy" id="piggy" role="img" aria-label="Piggy bank, ${goal ? Math.round(f * 100) + '% of your goal, ' : ''}${diff != null && diff < 0 ? 'sad' : 'happy'}. Double tap it."></div>
+    <p class="hero-hint">Double tap the piggy</p>
+    <p class="hero-label">Net worth</p>
+    <p class="hero-big">${esc(fmt(bs.net))}</p>
+    ${goal ? `<div class="hero-bar"><i style="width:${Math.round(f * 100)}%"></i></div>
+      <div class="hero-row"><span><b>${Math.round(f * 100)}%</b> of your goal</span><button class="hero-link" id="goalBtn">Goal ${esc(fmt(goal))} ✎</button></div>`
+      : '<button class="hero-btn" id="goalBtn">Set a goal for your piggy</button>'}
+    <p class="hero-msg ${diff != null && diff < 0 ? 'down' : ''}">${esc(msg)}</p>
+  </section>`;
+}
+function wirePiggyCard(view, bs, prevEnd) {
+  const { f, mood } = piggyInfo(bs, prevEnd);
+  mountPiggy($('#piggy'), f, mood);
+  $('#goalBtn').onclick = openGoalForm;
+}
+function openGoalForm() {
+  const g = goalOf();
+  const s = sheet.show(`
+    <h2>Your piggy's goal</h2>
+    <p class="muted small">How much do you want your net worth to be? The piggy gets fatter as you get closer, and is at its fattest when you get there.</p>
+    ${amountInput('gAmount', BASE, g)}
+    <div class="row2 sticky-actions"><button id="gCancel">Cancel</button><button class="primary" id="gSave">Save</button></div>
+    ${g ? '<button class="linkbtn danger" id="gRemove">Remove the goal</button>' : ''}`);
+  const a = $('#gAmount'); a.focus(); wireAmount(a, BASE);
+  $('#gCancel').onclick = () => sheet.hide();
+  if (g) $('#gRemove').onclick = () => { state.goal = null; save(); sheet.hide(); render(); };
+  $('#gSave').onclick = () => {
+    const v = readAmount(a, BASE);
+    if (!(v > 0)) { toast('Enter the goal.', true); a.focus(); return; }
+    state.goal = v; save(); sheet.hide(); render(); toast(`Goal: ${esc(fmt(v))}.`);
+  };
 }
 
 function historyTable(ms) {
