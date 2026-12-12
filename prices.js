@@ -62,7 +62,7 @@ async function refreshPrices(force) {
       keepLiveSnaps();
       save(); render();
       return Object.keys(got).length;
-    } catch (e) { if (force) toast('Couldn\'t get today\'s prices. Check your internet connection and try again.', true); return 0; }
+    } catch (e) { if (force) toast(L('Couldn\'t get today\'s prices. Check your internet connection and try again.'), true); return 0; }
     finally { pricesBusy = null; }
   })();
   return pricesBusy;
@@ -84,9 +84,9 @@ function keepLiveSnaps() {
 
 const pctSigned = v => (Math.abs(v) < 0.0005 ? '' : v > 0 ? '+' : '−') + pct(Math.abs(v));
 // "today" while the market trades today, otherwise the change on its last trading day
-const dayWord = t => t && new Date(t).toDateString() === new Date().toDateString() ? 'today' : 'last trading day';
+const dayWord = t => t && new Date(t).toDateString() === new Date().toDateString() ? L('today') : L('last trading day');
 const chgClass = v => Math.abs(v) < 0.0005 ? '' : v > 0 ? 'up' : 'down';
-const qtyText = q => (Math.round(q * 1e4) / 1e4).toLocaleString(undefined, { maximumFractionDigits: 4 });
+const qtyText = q => (Math.round(q * 1e4) / 1e4).toLocaleString(LOC(), { maximumFractionDigits: 4 });
 
 function holdingsCardHtml() {
   const items = heldItems();
@@ -97,29 +97,29 @@ function holdingsCardHtml() {
     const lv = liveOf(it, d), rows = lv ? lv.rows : statementRows(it);
     if (lv) { anyLive = true; time = Math.max(time, lv.time); }
     const cashHuf = it.holdings.cash ? toHuf(it.holdings.cash, it.cur, d) : 0;
-    return `<h3 class="holdhead">${esc(it.name)}<span class="muted small">statement ${esc(dayText(it.holdings.date))}</span></h3>
+    return `<h3 class="holdhead">${esc(it.name)}<span class="muted small">${L('statement {day}', { day: esc(dayText(it.holdings.date)) })}</span></h3>
       <ul class="list holdlist">${rows.map(r => `<li>
         <div><div class="desc">${esc(r.h.name)}${r.h.ticker ? ` <span class="muted small">${esc(r.h.ticker)}</span>` : ''}</div>
-          <div class="meta"><span>${esc(qtyText(r.h.qty))} × ${esc(fmt(r.price, r.cur))}</span>${r.day != null ? `<span class="chg ${chgClass(r.day)}">${esc(pctSigned(r.day))} ${dayWord(r.time)}</span>` : ''}${r.live ? '' : '<span class="muted">statement price</span>'}</div></div>
-        <span class="amt">${r.huf == null ? '–' : esc(fmt(r.huf))}${r.since != null ? `<span class="of ${chgClass(r.since)}">${esc(pctSigned(r.since))} since statement</span>` : ''}</span></li>`).join('')}
-        ${cashHuf && Math.round(cashHuf) ? `<li><div><div class="desc">Cash, not invested</div></div><span class="amt">${esc(fmt(cashHuf))}</span></li>` : ''}</ul>`;
+          <div class="meta"><span>${esc(qtyText(r.h.qty))} × ${esc(fmt(r.price, r.cur))}</span>${r.day != null ? `<span class="chg ${chgClass(r.day)}">${esc(pctSigned(r.day))} ${dayWord(r.time)}</span>` : ''}${r.live ? '' : `<span class="muted">${L('statement price')}</span>`}</div></div>
+        <span class="amt">${r.huf == null ? '–' : esc(fmt(r.huf))}${r.since != null ? `<span class="of ${chgClass(r.since)}">${L('{pct} since statement', { pct: esc(pctSigned(r.since)) })}</span>` : ''}</span></li>`).join('')}
+        ${cashHuf && Math.round(cashHuf) ? `<li><div><div class="desc">${L('Cash, not invested')}</div></div><span class="amt">${esc(fmt(cashHuf))}</span></li>` : ''}</ul>`;
   }).join('');
-  const when = time ? new Date(time).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : null;
+  const when = time ? new Date(time).toLocaleString(LOC(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : null;
   return `<section class="card holdcard">
-    <h2>Your investments</h2>
+    <h2>${L('Your investments')}</h2>
     ${blocks}
-    <p class="muted small">${anyLive ? `Prices from Yahoo Finance, a few minutes delayed${when ? ` (last trade ${esc(when)})` : ''}.` : 'Today\'s prices aren\'t loaded yet, so these are the statement\'s prices.'}
-      Shares as on your latest statement; money you put in after it is counted as it went in, until the next statement.</p>
-    <button style="width:100%" id="priceBtn">↻ Update prices</button>
+    <p class="muted small">${anyLive ? L('Prices from Yahoo Finance, a few minutes delayed') + (when ? ' ' + L('(last trade {when})', { when: esc(when) }) : '') + '.' : L('Today\'s prices aren\'t loaded yet, so these are the statement\'s prices.')}
+      ${L('Shares as on your latest statement; money you put in after it is counted as it went in, until the next statement.')}</p>
+    <button style="width:100%" id="priceBtn">↻ ${L('Update prices')}</button>
   </section>`;
 }
 function wireHoldingsCard() {
   const b = $('#priceBtn');
   if (!b) return;
   b.onclick = async () => {
-    b.disabled = true; b.textContent = 'Getting prices…';
+    b.disabled = true; b.textContent = L('Getting prices…');
     const n = await refreshPrices(true);
-    if (n) toast(`Prices updated (${n}).`);
-    if (b.isConnected) { b.disabled = false; b.textContent = '↻ Update prices'; }
+    if (n) toast(L('Prices updated ({n}).', { n }));
+    if (b.isConnected) { b.disabled = false; b.textContent = '↻ ' + L('Update prices'); }
   };
 }

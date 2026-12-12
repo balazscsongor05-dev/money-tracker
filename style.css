@@ -7,8 +7,8 @@
   --bar: rgba(245,243,236,.92);
   --brand: #0f4d3a; --gold: #f2c94c; --on-gold: #0f4d3a; --hero: #0f4d3a;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
+/* Night mode: data-theme on <html> (index.html sets it before drawing: your choice in Settings, or the phone's) */
+:root[data-theme="dark"] {
     color-scheme: dark;
     --page: #0c1a15; --surface: #13261f; --text: #eef3ef; --muted: #9db0a6;
     --grid: #22382f; --axis: #34503f; --border: rgba(255,255,255,.10);
@@ -16,7 +16,6 @@
     --good: #53c58a; --bad: #f07067; --hover: rgba(255,255,255,.07);
     --bar: rgba(12,26,21,.92);
     --brand: #3fb27f; --hero: #145a44;
-  }
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html { -webkit-text-size-adjust: 100%; }
@@ -280,7 +279,7 @@ details.deleted summary { color: var(--muted); font-size: .9rem; cursor: pointer
 
 /* Budgets */
 :root { --warn: #b86e00; }
-@media (prefers-color-scheme: dark) { :root { --warn: #e9a23b; } }
+:root[data-theme="dark"] { --warn: #e9a23b; }
 .good { color: var(--good); } .bad { color: var(--bad); } .warn { color: var(--warn); }
 .cardhead { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .25rem; }
 .cardhead h2 { margin: 0; }
@@ -378,7 +377,7 @@ details.deleted summary { color: var(--muted); font-size: .9rem; cursor: pointer
 .caticon svg { width: 19px; height: 19px; }
 .caticon.sm { width: 28px; height: 28px; margin-right: .55rem; vertical-align: middle; }
 .caticon.sm svg { width: 15px; height: 15px; }
-@media (prefers-color-scheme: dark) { .caticon { color: color-mix(in srgb, var(--c) 70%, #fff); background: color-mix(in srgb, var(--c) 28%, var(--surface)); } }
+[data-theme="dark"] .caticon { color: color-mix(in srgb, var(--c) 70%, #fff); background: color-mix(in srgb, var(--c) 28%, var(--surface)); }
 .list li > .caticon + div { flex: 1; min-width: 0; }
 .list li.ignored > .caticon { opacity: .6; }
 .catname { display: inline-flex; align-items: center; min-width: 0; }
@@ -400,3 +399,13 @@ details.deleted summary { color: var(--muted); font-size: .9rem; cursor: pointer
 .chg.up, .of.up { color: var(--good) !important; }
 .chg.down, .of.down { color: var(--bad) !important; }
 .holdcard > p { margin: .8rem 0; }
+
+/* On/off switch (Settings → Appearance) */
+.toggle { display: flex; align-items: center; justify-content: space-between; gap: 1rem; cursor: pointer; }
+.toggle-text { display: flex; flex-direction: column; gap: .1rem; }
+.toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.toggle .track { position: relative; flex: none; width: 56px; height: 32px; border-radius: 16px; background: var(--axis); transition: background .25s; touch-action: pan-y; }
+.toggle .knob { position: absolute; top: 3px; left: 3px; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .25s; }
+.toggle input:checked + .track { background: var(--brand); }
+.toggle input:checked + .track .knob { transform: translateX(24px); }
+.toggle input:focus-visible + .track { outline: 2px solid var(--gold); outline-offset: 2px; }

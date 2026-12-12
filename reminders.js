@@ -11,7 +11,7 @@ const plusDays = (d, n) => shiftDay(d, n);
 const plusMonths = (d, n) => { const [y, m, day] = d.split('-').map(Number), last = new Date(Date.UTC(y, m - 1 + n + 1, 0)).getUTCDate(); return new Date(Date.UTC(y, m - 1 + n, Math.min(day, last))).toISOString().slice(0, 10); };
 // "dec. 15" this year, "2027. dec. 1" in another
 const whenText = d => (d.slice(0, 4) === todayISO().slice(0, 4) ? dayText(d) : `${d.slice(0, 4)}. ${dayText(d)}`);
-const inDays = n => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`);
+const inDays = n => (n === 0 ? L('today') : n === 1 ? L('tomorrow') : L('in {n} days', { n }));
 
 /* ---------- What to remind about ---------- */
 // Subscriptions: payments in the Subscriptions category, grouped by place. Monthly unless the payments are about a
@@ -20,7 +20,7 @@ function subscriptionList() {
   const by = {};
   for (const t of state.txs) {
     if (t.excluded || t.loan || t.amount >= 0 || !inCat(t, R('Subscriptions'))) continue;
-    const k = placeKey(t.desc), s = by[k] || (by[k] = { key: k, name: tidyName(t.desc).replace(/\.(com|hu|net|io|tv)$/i, ''), pays: [], card: t.acct === 'kh' ? 'K&H card' : 'Revolut' });
+    const k = placeKey(t.desc), s = by[k] || (by[k] = { key: k, name: tidyName(t.desc).replace(/\.(com|hu|net|io|tv)$/i, ''), pays: [], card: t.acct === 'kh' ? L('K&H card') : 'Revolut' });
     s.pays.push(t);
   }
   const today = todayISO(), set = remSet();
@@ -56,15 +56,15 @@ function upcomingReminders() {
     if (!s.on) continue;
     const step = s.period === 'year' ? 12 : 1;
     for (let i = 0, d = s.next; i < (step === 12 ? 2 : 12); i++, d = plusMonths(s.next, step * i)) {
-      push(`renew|${s.key}|${d}`, plusDays(d, -days), `${s.name} renews ${inDays(days)}`,
-        `${fmt(s.amount)} on ${whenText(d)}, from your ${s.card}. If you don't use it any more, cancel before then.`);
+      push(`renew|${s.key}|${d}`, plusDays(d, -days), L('{name} renews {when}', { name: s.name, when: inDays(days) }),
+        L('{amount} on {day}, from your {card}. If you don\'t use it any more, cancel before then.', { amount: fmt(s.amount), day: whenText(d), card: s.card }));
     }
   }
   for (const p of passList()) {
     if (!p.on) continue;
-    push(`${p.key}|${days}`, plusDays(p.end, -days), `${p.name} ends ${inDays(days)}`,
-      `Valid until ${whenText(p.end)} (${fmt(p.amount)} paid on ${whenText(p.t.date)}). Renew it or let it run out.`);
-    if (days > 1) push(`${p.key}|1`, plusDays(p.end, -1), `${p.name} ends tomorrow`, `Valid until ${whenText(p.end)}.`);
+    push(`${p.key}|${days}`, plusDays(p.end, -days), L('{name} ends {when}', { name: p.name, when: inDays(days) }),
+      L('Valid until {day} ({amount} paid on {paid}). Renew it or let it run out.', { day: whenText(p.end), amount: fmt(p.amount), paid: whenText(p.t.date) }));
+    if (days > 1) push(`${p.key}|1`, plusDays(p.end, -1), L('{name} ends {when}', { name: p.name, when: L('tomorrow') }), L('Valid until {day}.', { day: whenText(p.end) }));
   }
   return out.map(r => ({ ...r, title: r.title.replace(/[  ]/g, ' '), body: r.body.replace(/[  ]/g, ' ') }))
     .sort((a, b) => a.date.localeCompare(b.date)).slice(0, 100);
@@ -73,12 +73,12 @@ function upcomingReminders() {
 /* ---------- Overview: what's coming up soon ---------- */
 function comingUpHtml() {
   const soon = [];
-  for (const s of subscriptionList()) if (s.on && daysUntil(s.next) <= 7) soon.push({ date: s.next, html: `<b>${esc(s.name)}</b> renews ${esc(inDays(daysUntil(s.next)))} · ${esc(fmt(s.amount))}` });
-  for (const p of passList()) if (p.on && daysUntil(p.end) <= 30) soon.push({ date: p.end, html: `<b>${esc(p.name)}</b> ends ${esc(inDays(daysUntil(p.end)))} (${esc(whenText(p.end))})` });
+  for (const s of subscriptionList()) if (s.on && daysUntil(s.next) <= 7) soon.push({ date: s.next, html: L('{name} renews {when}', { name: `<b>${esc(s.name)}</b>`, when: esc(inDays(daysUntil(s.next))) }) + ` · ${esc(fmt(s.amount))}` });
+  for (const p of passList()) if (p.on && daysUntil(p.end) <= 30) soon.push({ date: p.end, html: L('{name} ends {when}', { name: `<b>${esc(p.name)}</b>`, when: esc(inDays(daysUntil(p.end))) }) + ` (${esc(whenText(p.end))})` });
   if (!soon.length) return '';
   soon.sort((a, b) => a.date.localeCompare(b.date));
-  return `<section class="card"><h2>Coming up</h2><ul class="list">${soon.map(x => `<li><div class="small">${x.html}</div></li>`).join('')}</ul>
-    ${state.push && state.push.on ? '' : '<p class="hint"><a href="#settings">Get these as notifications →</a></p>'}</section>`;
+  return `<section class="card"><h2>${L('Coming up')}</h2><ul class="list">${soon.map(x => `<li><div class="small">${x.html}</div></li>`).join('')}</ul>
+    ${state.push && state.push.on ? '' : `<p class="hint"><a href="#settings">${L('Get these as notifications →')}</a></p>`}</section>`;
 }
 
 /* ---------- Push: turning on, keeping the server up to date ---------- */
@@ -94,20 +94,20 @@ async function pushCall(path, body) {
 const keyBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
 
 async function turnOnReminders(btn) {
-  if (!PUSH_URL) return toast('The reminder server isn\'t set up yet.', true);
-  if (!pushSupported() || !isInstalled()) return toast('On iPhone, notifications only work when the app is on your Home Screen: in Safari tap Share → <b>Add to Home Screen</b>, then open it from there.', true);
+  if (!PUSH_URL) return toast(L('The reminder server isn\'t set up yet.'), true);
+  if (!pushSupported() || !isInstalled()) return toast(L('On iPhone, notifications only work when the app is on your Home Screen: in Safari tap Share → <b>Add to Home Screen</b>, then open it from there.'), true);
   btn.disabled = true;
   try {
     const perm = await Notification.requestPermission();
-    if (perm !== 'granted') { toast('Notifications are blocked. Allow them in the iPhone Settings → Notifications → Money.', true); return; }
+    if (perm !== 'granted') { toast(L('Notifications are blocked. Allow them in the iPhone Settings → Notifications → Money.'), true); return; }
     const reg = await navigator.serviceWorker.ready;
     const { publicKey } = await pushCall('/key');
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) });
     state.push = { on: true, id: (state.push && state.push.id) || crypto.randomUUID(), token: (state.push && state.push.token) || randomId(24) };
     await syncReminders(sub, true);
     await pushCall('/test', { id: state.push.id, token: state.push.token });
-    save(); render(); toast('Reminders are on. A test notification is on its way.');
-  } catch (e) { toast('Couldn\'t turn on reminders: ' + esc(e.message || e), true); }
+    save(); render(); toast(L('Reminders are on. A test notification is on its way.'));
+  } catch (e) { toast(L('Couldn\'t turn on reminders:') + ' ' + esc(e.message || e), true); }
   finally { btn.disabled = false; }
 }
 async function turnOffReminders() {
@@ -116,7 +116,7 @@ async function turnOffReminders() {
     if (sub) await sub.unsubscribe();
     if (state.push && PUSH_URL) await pushCall('/remove', { id: state.push.id, token: state.push.token }).catch(() => {});
   } catch (e) { /* turned off on this phone anyway */ }
-  state.push = { ...(state.push || {}), on: false, synced: null }; save(); render(); toast('Reminders are off.');
+  state.push = { ...(state.push || {}), on: false, synced: null }; save(); render(); toast(L('Reminders are off.'));
 }
 // Send the reminders to the server when they've changed (after an import, a new spread cost, a setting…).
 async function syncReminders(sub, force) {
@@ -136,19 +136,19 @@ function remindersCardHtml() {
   const set = remSet(), subs = subscriptionList(), passes = passList(), on = !!(state.push && state.push.on);
   const row = (key, label, meta, checked, extra = '') => `<li><label class="remrow"><input type="checkbox" data-remkey="${esc(key)}" ${checked ? 'checked' : ''}><span><span class="desc">${esc(label)}</span><span class="meta">${meta}</span></span></label>${extra}</li>`;
   const list = [
-    ...subs.map(s => row('sub|' + s.key, s.name, s.lapsed ? 'no payment lately: looks cancelled' : `${esc(fmt(s.amount))} · next ${esc(whenText(s.next))}`, s.on,
-      `<select class="catsel remper" data-remper="${esc(s.key)}" aria-label="How often ${esc(s.name)} is charged"><option value="month" ${s.period === 'month' ? 'selected' : ''}>monthly</option><option value="year" ${s.period === 'year' ? 'selected' : ''}>yearly</option></select>`)),
-    ...passes.map(p => row(p.key, p.name, `valid until ${esc(whenText(p.end))}`, p.on)),
+    ...subs.map(s => row('sub|' + s.key, s.name, s.lapsed ? L('no payment lately: looks cancelled') : `${esc(fmt(s.amount))} · ${L('next {day}', { day: esc(whenText(s.next)) })}`, s.on,
+      `<select class="catsel remper" data-remper="${esc(s.key)}" aria-label="${esc(L('How often {name} is charged', { name: s.name }))}"><option value="month" ${s.period === 'month' ? 'selected' : ''}>${L('monthly')}</option><option value="year" ${s.period === 'year' ? 'selected' : ''}>${L('yearly')}</option></select>`)),
+    ...passes.map(p => row(p.key, p.name, L('valid until {day}', { day: esc(whenText(p.end)) }), p.on)),
   ];
-  const next = on && state.push.next ? ` Next reminder: ${esc(whenText(state.push.next))}.` : '';
+  const next = on && state.push.next ? ' ' + L('Next reminder: {day}.', { day: esc(whenText(state.push.next)) }) : '';
   return `<section class="card" id="reminders">
-    <h2>Reminders</h2>
-    <p class="muted small">A notification before a subscription renews (so you can cancel in time) and before a pass you paid upfront ends. Passes come from costs you spread over months.</p>
-    ${list.length ? `<ul class="list">${list.join('')}</ul>` : '<p class="muted small">No subscriptions or passes yet. Payments in the Subscriptions category and costs you spread over months show up here.</p>'}
-    <label class="small">Remind me <select id="remDays" class="catsel">${REMIND_DAYS.map(d => `<option value="${d}" ${d === set.days ? 'selected' : ''}>${d === 1 ? '1 day' : d + ' days'} before</option>`).join('')}</select></label>
-    ${!PUSH_URL ? '<p class="muted small">The reminder server isn\'t set up yet.</p>'
-      : on ? `<p class="check ok small">✓ Notifications are on.${next}</p><div class="row2"><button id="remTest">Send a test</button><button id="remOff">Turn off</button></div>`
-        : `<button class="primary" id="remOn" style="width:100%">🔔 Turn on notifications</button>${isInstalled() ? '' : '<p class="hint">Works when the app is opened from your Home Screen.</p>'}`}
+    <h2>${L('Reminders')}</h2>
+    <p class="muted small">${L('A notification before a subscription renews (so you can cancel in time) and before a pass you paid upfront ends. Passes come from costs you spread over months.')}</p>
+    ${list.length ? `<ul class="list">${list.join('')}</ul>` : `<p class="muted small">${L('No subscriptions or passes yet. Payments in the Subscriptions category and costs you spread over months show up here.')}</p>`}
+    <label class="small">${L('Remind me')} <select id="remDays" class="catsel">${REMIND_DAYS.map(d => `<option value="${d}" ${d === set.days ? 'selected' : ''}>${Ln(d, '{n} day before', '{n} days before')}</option>`).join('')}</select></label>
+    ${!PUSH_URL ? `<p class="muted small">${L('The reminder server isn\'t set up yet.')}</p>`
+      : on ? `<p class="check ok small">✓ ${L('Notifications are on.')}${next}</p><div class="row2"><button id="remTest">${L('Send a test')}</button><button id="remOff">${L('Turn off')}</button></div>`
+        : `<button class="primary" id="remOn" style="width:100%">🔔 ${L('Turn on notifications')}</button>${isInstalled() ? '' : `<p class="hint">${L('Works when the app is opened from your Home Screen.')}</p>`}`}
   </section>`;
 }
 function wireRemindersCard(root) {
@@ -160,8 +160,8 @@ function wireRemindersCard(root) {
   const off = root.querySelector('#remOff'); if (off) off.onclick = () => turnOffReminders();
   const test = root.querySelector('#remTest'); if (test) test.onclick = async () => {
     test.disabled = true;
-    try { await syncReminders(null, true); await pushCall('/test', { id: state.push.id, token: state.push.token }); toast('Test notification sent.'); }
-    catch (e) { toast('Couldn\'t send it: ' + esc(e.message || e), true); }
+    try { await syncReminders(null, true); await pushCall('/test', { id: state.push.id, token: state.push.token }); toast(L('Test notification sent.')); }
+    catch (e) { toast(L('Couldn\'t send it:') + ' ' + esc(e.message || e), true); }
     test.disabled = false;
   };
 }

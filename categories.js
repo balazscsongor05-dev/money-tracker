@@ -17,7 +17,7 @@ const KIND_ORDER = ['expense', 'income', 'invest', 'ignore'];
 const catObj = n => state.categories.find(x => x.name === n);
 const parentOf = n => { const c = catObj(n); return c && c.parent && catObj(c.parent) ? c.parent : null; };
 const topOf = n => parentOf(n) || n;
-const catLabel = n => (parentOf(n) ? `${parentOf(n)} › ${n}` : n);
+const catLabel = n => (parentOf(n) ? `${cn(parentOf(n))} › ${cn(n)}` : cn(n));
 const childrenOf = n => state.categories.filter(c => c.parent === n);
 const inCat = (t, f) => { const c = catOf(t); return c === f || topOf(c) === f; };
 const canHaveSubs = c => !!c && !lockedCat(c.name) && !c.parent && (c.kind === 'expense' || c.kind === 'income');
@@ -35,18 +35,18 @@ function openSplit(cat, s) {
   const total = (kindOf(cat) === 'income' ? s.incByCat : s.byCat)[cat] || 0, rest = total - kids.reduce((a, [, v]) => a + v, 0);
   const rows = rest > 0.5 ? [...kids, [null, rest]] : kids, max = Math.max(...rows.map(([, v]) => v), 1);
   sheet.show(`
-    <h2>${esc(cat)}</h2>
-    <p class="muted small">${esc(fmt(total))} in ${esc(monthLabel(ui.month))}. Tap a line to see its transactions.</p>
+    <h2>${esc(cn(cat))}</h2>
+    <p class="muted small">${L('{amount} in {month}. Tap a line to see its transactions.', { amount: esc(fmt(total)), month: esc(monthLabel(ui.month)) })}</p>
     <ul class="budgetlist splitlist">${rows.map(([c, v]) => `<li data-splitgo="${esc(c || '')}">
-      <div class="brow"><b>${c ? esc(c) : '<span class="muted">Not in a subcategory</span>'}</b><span><b>${esc(fmt(v))}</b> <span class="muted">${total ? Math.round(v / total * 100) : 0}%</span></span></div>
+      <div class="brow"><b>${c ? esc(cn(c)) : `<span class="muted">${L('Not in a subcategory')}</span>`}</b><span><b>${esc(fmt(v))}</b> <span class="muted">${total ? Math.round(v / total * 100) : 0}%</span></span></div>
       <div class="bbar"><i style="width:${(v / max * 100).toFixed(1)}%"></i></div></li>`).join('')}</ul>
-    <div class="row2 sticky-actions"><button id="spClose">Close</button><button class="primary" id="spAll">All ${esc(cat)}</button></div>`);
+    <div class="row2 sticky-actions"><button id="spClose">${L('Close')}</button><button class="primary" id="spAll">${L('All {cat}', { cat: esc(cn(cat)) })}</button></div>`);
   const go = f => { sheet.hide(); ui.catFilter = f; ui.search = ''; location.hash = '#transactions'; };
   document.querySelectorAll('[data-splitgo]').forEach(li => li.onclick = () => go(li.dataset.splitgo || cat));
   $('#spAll').onclick = () => go(cat);
   $('#spClose').onclick = () => sheet.hide();
 }
-const KIND_HINT = { expense: 'counts as spending', income: 'counts as income', invest: 'money into investments: neither spending nor income', ignore: 'not counted anywhere (moving your own money)' };
+const KIND_HINT = new Proxy({ expense: 'counts as spending', income: 'counts as income', invest: 'money into investments: neither spending nor income', ignore: 'not counted anywhere (moving your own money)' }, { get: (o, k) => (k in o ? L(o[k]) : undefined) });
 
 function catUse() {
   const n = {};
@@ -56,13 +56,13 @@ function catUse() {
 
 function categoriesCardHtml() {
   const use = catUse();
-  return `<section class="card"><h2>Categories</h2>
-    <p class="muted small">Tap one to rename it, change its type, add subcategories, merge it into another, delete it or edit its shop rules.</p>
+  return `<section class="card"><h2>${L('Categories')}</h2>
+    <p class="muted small">${L('Tap one to rename it, change its type, add subcategories, merge it into another, delete it or edit its shop rules.')}</p>
     ${KIND_ORDER.map(k => {
       const cs = catTree(k);
-      return cs.length ? `<h3 class="small muted cathead">${esc(KIND_LABEL[k])}</h3><ul class="list catlist">${cs.map(({ c, sub }) => `<li data-catedit="${esc(c.name)}" class="${sub ? 'subcat' : ''}"><span class="catname">${sub ? '<span class="muted" style="margin-right:.4rem">↳</span>' : ''}${catIcon(c.name, true)}${esc(c.name)}${lockedCat(c.name) ? ' <span class="muted small">🔒</span>' : ''}</span><span class="muted small">${use[c.name] || 0} ›</span></li>`).join('')}</ul>` : '';
+      return cs.length ? `<h3 class="small muted cathead">${esc(KIND_LABEL[k])}</h3><ul class="list catlist">${cs.map(({ c, sub }) => `<li data-catedit="${esc(c.name)}" class="${sub ? 'subcat' : ''}"><span class="catname">${sub ? '<span class="muted" style="margin-right:.4rem">↳</span>' : ''}${catIcon(c.name, true)}${esc(cn(c.name))}${lockedCat(c.name) ? ' <span class="muted small">🔒</span>' : ''}</span><span class="muted small">${use[c.name] || 0} ›</span></li>`).join('')}</ul>` : '';
     }).join('')}
-    <button class="primary" style="width:100%;margin-top:.75rem" data-catnew>+ New category</button></section>`;
+    <button class="primary" style="width:100%;margin-top:.75rem" data-catnew>+ ${L('New category')}</button></section>`;
 }
 function wireCategoriesCard(root) {
   root.querySelectorAll('[data-catedit]').forEach(li => li.onclick = () => openCategoryForm(li.dataset.catedit));
@@ -72,9 +72,9 @@ function wireCategoriesCard(root) {
 const kindChips = (sel, disabled) => `<div class="chips" id="cKind">${KIND_ORDER.map(k => `<button type="button" class="chipbtn${k === sel ? ' on' : ''}" data-kind="${k}" ${disabled ? 'disabled' : ''}>${esc(KIND_LABEL[k])}</button>`).join('')}</div>
   <p class="hint" id="cKindHint">${esc(KIND_HINT[sel])}</p>`;
 function nameProblem(name, self) {
-  if (!name) return 'Give it a name.';
-  if (RESERVED().includes(name.toLowerCase())) return `“${name}” is used by the app. Pick another name.`;
-  if (state.categories.some(c => c.name !== self && c.name.toLowerCase() === name.toLowerCase())) return `There's already a category called “${name}”.`;
+  if (!name) return L('Give it a name.');
+  if (RESERVED().includes(name.toLowerCase())) return L('“{name}” is used by the app. Pick another name.', { name });
+  if (state.categories.some(c => c.name !== self && (c.name.toLowerCase() === name.toLowerCase() || cn(c.name).toLowerCase() === name.toLowerCase()))) return L('There\'s already a category called “{name}”.', { name });
   return '';
 }
 
@@ -86,35 +86,35 @@ function openCategoryForm(name, newParent) {
   const locked = c && lockedCat(c.name), use = catUse(), n = c ? use[c.name] || 0 : 0;
   const rules = c ? state.rules.filter(r => r.cat === c.name) : [];
   const others = k => state.categories.filter(x => x !== c && x.kind === k).map(x => x.name);
-  const targetSel = (id, def) => `<select class="field" id="${id}">${KIND_ORDER.map(k => { const o = state.categories.filter(x => x !== c && x.kind === k); return o.length ? `<optgroup label="${esc(KIND_LABEL[k])}">${o.map(x => `<option ${x.name === def ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>` : ''; }).join('')}</select>`;
+  const targetSel = (id, def) => `<select class="field" id="${id}">${KIND_ORDER.map(k => { const o = state.categories.filter(x => x !== c && x.kind === k); return o.length ? `<optgroup label="${esc(KIND_LABEL[k])}">${o.map(x => `<option value="${esc(x.name)}" ${x.name === def ? 'selected' : ''}>${esc(cn(x.name))}</option>`).join('')}</optgroup>` : ''; }).join('')}</select>`;
   let kind = c ? c.kind : parent ? kindOf(parent) : 'expense';
   const kids = c ? childrenOf(c.name) : [];
-  const parentSel = canBeSub(c) && !locked && parents.length ? `<label class="small" style="display:block;margin-top:.75rem">Inside<select class="field" id="cParent">
-      <option value="">— nothing: a main category —</option>${KIND_ORDER.filter(k => k === 'expense' || k === 'income').map(k => { const o = parents.filter(p => p.kind === k); return o.length ? `<optgroup label="${esc(KIND_LABEL[k])}">${o.map(p => `<option ${p.name === parent ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</optgroup>` : ''; }).join('')}</select></label>
-      <p class="hint">A subcategory counts in its main category's total; tap that on Overview to see the split.</p>` : '';
+  const parentSel = canBeSub(c) && !locked && parents.length ? `<label class="small" style="display:block;margin-top:.75rem">${L('Inside')}<select class="field" id="cParent">
+      <option value="">${L('— nothing: a main category —')}</option>${KIND_ORDER.filter(k => k === 'expense' || k === 'income').map(k => { const o = parents.filter(p => p.kind === k); return o.length ? `<optgroup label="${esc(KIND_LABEL[k])}">${o.map(p => `<option value="${esc(p.name)}" ${p.name === parent ? 'selected' : ''}>${esc(cn(p.name))}</option>`).join('')}</optgroup>` : ''; }).join('')}</select></label>
+      <p class="hint">${L('A subcategory counts in its main category\'s total; tap that on Overview to see the split.')}</p>` : '';
   sheet.show(`
-    <h2>${c ? esc(c.name) : parent ? `New subcategory in ${esc(parent)}` : 'New category'}</h2>
-    ${c ? `<p class="muted small">${n} transaction${n === 1 ? '' : 's'} · ${rules.length} shop rule${rules.length === 1 ? '' : 's'}${budgets()[c.name] ? ` · budget ${esc(fmt(budgets()[c.name]))}/month` : ''}</p>` : ''}
-    ${locked ? '<p class="small">🔒 The app needs this category for its own logic, so it can\'t be renamed, merged, deleted or change type. You can still edit its shop rules.</p>' : ''}
-    <label class="small">Name<input class="field" id="cName" value="${c ? esc(c.name) : ''}" ${locked ? 'disabled' : ''} autocomplete="off" maxlength="40" placeholder="e.g. Gym"></label>
+    <h2>${c ? esc(cn(c.name)) : parent ? L('New subcategory in {cat}', { cat: esc(cn(parent)) }) : L('New category')}</h2>
+    ${c ? `<p class="muted small">${Ln(n, '{n} transaction', '{n} transactions')} · ${Ln(rules.length, '{n} shop rule', '{n} shop rules')}${budgets()[c.name] ? ' · ' + L('budget {amount}/month', { amount: esc(fmt(budgets()[c.name])) }) : ''}</p>` : ''}
+    ${locked ? `<p class="small">🔒 ${L('The app needs this category for its own logic, so it can\'t be renamed, merged, deleted or change type. You can still edit its shop rules.')}</p>` : ''}
+    <label class="small">${L('Name')}<input class="field" id="cName" value="${c ? esc(cn(c.name)) : ''}" ${locked ? 'disabled' : ''} autocomplete="off" maxlength="40" placeholder="${esc(L('e.g. Gym'))}"></label>
     ${parentSel}
-    <p class="small" style="margin:.75rem 0 .3rem">Type</p>
+    <p class="small" style="margin:.75rem 0 .3rem">${L('Type')}</p>
     ${kindChips(kind, locked || !!parent)}
-    <p class="hint" id="cKindSub" ${parent ? '' : 'hidden'}>Same as its main category.</p>
-    ${c && canHaveSubs(c) ? `<h3 class="small" style="margin:1rem 0 .3rem">Subcategories</h3>
-      ${kids.length ? `<div class="chips">${kids.map(k => `<button type="button" class="chipbtn" data-catedit="${esc(k.name)}">${esc(k.name)}</button>`).join('')}</div>` : '<p class="hint" style="margin-top:0">None yet, e.g. Coffee or Delivery inside Eating out.</p>'}
-      <button type="button" id="cAddSub" style="width:100%;margin-top:.5rem">+ Add a subcategory</button>` : ''}
-    ${c ? `<h3 class="small" style="margin:1rem 0 .3rem">Shop rules</h3>
-      <p class="hint" style="margin-top:0">Payments whose description has one of these words go into ${esc(c.name)}.</p>
-      <ul class="list rulelist" id="cRules">${rules.map(r => `<li><span><b>${esc(r.kw)}</b></span><button data-rmkw="${esc(r.kw)}" aria-label="Delete rule ${esc(r.kw)}">✕</button></li>`).join('') || '<li class="muted small">No rules yet.</li>'}</ul>
-      <div class="row2" style="margin-top:.5rem"><input class="field" id="cKw" placeholder="Shop word, e.g. lidl" autocomplete="off" autocapitalize="none"><button id="cAddKw">Add rule</button></div>` : ''}
-    <div class="row2 sticky-actions"><button id="cCancel">Cancel</button><button class="primary" id="cSave">${c ? 'Save' : 'Create'}</button></div>
-    ${c && !locked ? `<details class="catmore"><summary>Merge into another category</summary>
-        <p class="hint">${kids.length ? `Its subcategories move along. ` : ''}All of ${esc(c.name)}'s transactions${rules.length ? ', shop rules' : ''}${budgets()[c.name] ? ' and budget' : ''} move to the one you pick, and ${esc(c.name)} disappears.</p>
-        ${targetSel('cMergeTo', others(c.kind)[0])}<button id="cMerge" style="width:100%;margin-top:.5rem">Merge</button></details>
-      <details class="catmore"><summary>Delete this category</summary>
-        <p class="hint">${kids.length ? `Its subcategories (${kids.map(k => esc(k.name)).join(', ')}) are kept: inside the one you pick if it can have subcategories, otherwise as main categories. ` : ''}${n ? `Its ${n} transaction${n === 1 ? '' : 's'}${rules.length ? ' and shop rules' : ''} go to:` : 'Nothing is in it. Shop rules, if any, go to:'}</p>
-        ${targetSel('cDelTo', c.kind === 'income' ? 'Other income' : c.kind === 'expense' ? 'Other' : others(c.kind)[0] || 'Other')}<button class="danger" id="cDelete" style="width:100%;margin-top:.5rem">Delete ${esc(c.name)}</button></details>` : ''}`);
+    <p class="hint" id="cKindSub" ${parent ? '' : 'hidden'}>${L('Same as its main category.')}</p>
+    ${c && canHaveSubs(c) ? `<h3 class="small" style="margin:1rem 0 .3rem">${L('Subcategories')}</h3>
+      ${kids.length ? `<div class="chips">${kids.map(k => `<button type="button" class="chipbtn" data-catedit="${esc(k.name)}">${esc(cn(k.name))}</button>`).join('')}</div>` : `<p class="hint" style="margin-top:0">${L('None yet, e.g. Coffee or Delivery inside Eating out.')}</p>`}
+      <button type="button" id="cAddSub" style="width:100%;margin-top:.5rem">+ ${L('Add a subcategory')}</button>` : ''}
+    ${c ? `<h3 class="small" style="margin:1rem 0 .3rem">${L('Shop rules')}</h3>
+      <p class="hint" style="margin-top:0">${L('Payments whose description has one of these words go into {cat}.', { cat: esc(cn(c.name)) })}</p>
+      <ul class="list rulelist" id="cRules">${rules.map(r => `<li><span><b>${esc(r.kw)}</b></span><button data-rmkw="${esc(r.kw)}" aria-label="${esc(L('Delete rule {kw}', { kw: r.kw }))}">✕</button></li>`).join('') || `<li class="muted small">${L('No rules yet.')}</li>`}</ul>
+      <div class="row2" style="margin-top:.5rem"><input class="field" id="cKw" placeholder="${esc(L('Shop word, e.g. lidl'))}" autocomplete="off" autocapitalize="none"><button id="cAddKw">${L('Add rule')}</button></div>` : ''}
+    <div class="row2 sticky-actions"><button id="cCancel">${L('Cancel')}</button><button class="primary" id="cSave">${c ? L('Save') : L('Create')}</button></div>
+    ${c && !locked ? `<details class="catmore"><summary>${L('Merge into another category')}</summary>
+        <p class="hint">${kids.length ? L('Its subcategories move along.') + ' ' : ''}${L('All of {cat}\'s transactions, shop rules and budget move to the one you pick, and {cat} disappears.', { cat: esc(cn(c.name)) })}</p>
+        ${targetSel('cMergeTo', others(c.kind)[0])}<button id="cMerge" style="width:100%;margin-top:.5rem">${L('Merge')}</button></details>
+      <details class="catmore"><summary>${L('Delete this category')}</summary>
+        <p class="hint">${kids.length ? L('Its subcategories ({list}) are kept: inside the one you pick if it can have subcategories, otherwise as main categories.', { list: kids.map(k => esc(cn(k.name))).join(', ') }) + ' ' : ''}${n ? Ln(n, 'Its {n} transaction and shop rules go to:', 'Its {n} transactions and shop rules go to:') : L('Nothing is in it. Shop rules, if any, go to:')}</p>
+        ${targetSel('cDelTo', c.kind === 'income' ? 'Other income' : c.kind === 'expense' ? 'Other' : others(c.kind)[0] || 'Other')}<button class="danger" id="cDelete" style="width:100%;margin-top:.5rem">${L('Delete {cat}', { cat: esc(cn(c.name)) })}</button></details>` : ''}`);
   const setKind = k => {
     kind = k;
     document.querySelectorAll('#cKind [data-kind]').forEach(x => x.classList.toggle('on', x.dataset.kind === k));
@@ -135,23 +135,24 @@ function openCategoryForm(name, newParent) {
       const nm = $('#cName').value.trim(), bad = nameProblem(nm, null);
       if (bad) return toast(esc(bad), true);
       state.categories.push(parent ? { name: nm, kind: kindOf(parent), parent } : { name: nm, kind });
-      save(); sheet.hide(); render(); return toast(parent ? `Subcategory “${esc(nm)}” created in ${esc(parent)}.` : `Category “${esc(nm)}” created (${esc(KIND_LABEL[kind])}).`);
+      save(); sheet.hide(); render(); return toast(parent ? L('Subcategory “{name}” created in {cat}.', { name: esc(nm), cat: esc(cn(parent)) }) : L('Category “{name}” created ({kind}).', { name: esc(nm), kind: esc(KIND_LABEL[kind]) }));
     }
     if (locked) { sheet.hide(); return; }
-    const nm = $('#cName').value.trim(), bad = nameProblem(nm, c.name);
+    // A built-in category shows its translated name; leaving that as it is keeps the original name.
+    const typed = $('#cName').value.trim(), nm = typed === cn(c.name) ? c.name : typed, bad = nameProblem(nm, c.name);
     if (bad) return toast(esc(bad), true);
     const msgs = [];
-    if (nm !== c.name) { msgs.push(`renamed to “${esc(nm)}”`); renameCategory(c.name, nm); }
+    if (nm !== c.name) { msgs.push(L('renamed to “{name}”', { name: esc(nm) })); renameCategory(c.name, nm); }
     if ((parent || null) !== (parentOf(c.name) || null)) {
       if (parent) {
-        c.parent = parent; kind = kindOf(parent); msgs.push(`now inside ${esc(parent)}`);
-        if (budgets()[c.name]) { delete budgets()[c.name]; msgs.push('its budget was removed (budgets are for main categories)'); }
+        c.parent = parent; kind = kindOf(parent); msgs.push(L('now inside {cat}', { cat: esc(cn(parent)) }));
+        if (budgets()[c.name]) { delete budgets()[c.name]; msgs.push(L('its budget was removed (budgets are for main categories)')); }
         if (state.essential) state.essential = state.essential.filter(x => x !== c.name);
-      } else { delete c.parent; msgs.push('now a main category'); }
+      } else { delete c.parent; msgs.push(L('now a main category')); }
     }
-    if (kind !== c.kind) { c.kind = kind; childrenOf(c.name).forEach(k => (k.kind = kind)); msgs.push(`now ${esc(KIND_LABEL[kind])}`); }
+    if (kind !== c.kind) { c.kind = kind; childrenOf(c.name).forEach(k => (k.kind = kind)); msgs.push(L('now {kind}', { kind: esc(KIND_LABEL[kind]) })); }
     save(); sheet.hide(); render();
-    toast(msgs.length ? `${esc(name)}: ${msgs.join(', ')}.` : 'No changes.');
+    toast(msgs.length ? `${esc(cn(name))}: ${msgs.join(', ')}.` : L('No changes.'));
   };
   if (c) {
     const addKw = () => {
@@ -159,7 +160,7 @@ function openCategoryForm(name, newParent) {
       const was = state.rules.find(r => r.kw === kw);
       state.rules = state.rules.filter(r => r.kw !== kw);
       state.rules.unshift({ kw, cat: c.name }); save(); openCategoryForm(c.name);
-      toast(was && was.cat !== c.name ? `“${esc(kw)}” moved here from ${esc(was.cat)}.` : `Rule added: “${esc(kw)}” → ${esc(c.name)}.`);
+      toast(was && was.cat !== c.name ? L('“{kw}” moved here from {cat}.', { kw: esc(kw), cat: esc(cn(was.cat)) }) : L('Rule added: “{kw}” → {cat}.', { kw: esc(kw), cat: esc(cn(c.name)) }));
     };
     $('#cAddKw').onclick = addKw;
     $('#cKw').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); addKw(); } };
@@ -167,13 +168,13 @@ function openCategoryForm(name, newParent) {
   }
   if ($('#cMerge')) $('#cMerge').onclick = () => {
     const to = $('#cMergeTo').value; if (!to) return;
-    if (!confirm(`Merge ${c.name} into ${to}? ${n} transaction${n === 1 ? '' : 's'} move to ${to}.`)) return;
-    moveCategory(c.name, to, true); save(); sheet.hide(); render(); toast(`${esc(c.name)} merged into ${esc(to)}.`);
+    if (!confirm(Ln(n, 'Merge {from} into {to}? {n} transaction moves to {to}.', 'Merge {from} into {to}? {n} transactions move to {to}.', { from: cn(c.name), to: cn(to) }))) return;
+    moveCategory(c.name, to, true); save(); sheet.hide(); render(); toast(L('{from} merged into {to}.', { from: esc(cn(c.name)), to: esc(cn(to)) }));
   };
   if ($('#cDelete')) $('#cDelete').onclick = () => {
     const to = $('#cDelTo').value; if (!to) return;
-    if (!confirm(`Delete ${c.name}?${n ? ` Its ${n} transaction${n === 1 ? '' : 's'} go to ${to}.` : ''}`)) return;
-    moveCategory(c.name, to, false); save(); sheet.hide(); render(); toast(`${esc(c.name)} deleted${n ? `; its transactions are in ${esc(to)}` : ''}.`);
+    if (!confirm(L('Delete {cat}?', { cat: cn(c.name) }) + (n ? ' ' + Ln(n, 'Its {n} transaction goes to {to}.', 'Its {n} transactions go to {to}.', { to: cn(to) }) : ''))) return;
+    moveCategory(c.name, to, false); save(); sheet.hide(); render(); toast(n ? L('{cat} deleted; its transactions are in {to}.', { cat: esc(cn(c.name)), to: esc(cn(to)) }) : L('{cat} deleted.', { cat: esc(cn(c.name)) }));
   };
 }
 

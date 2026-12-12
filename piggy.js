@@ -156,7 +156,7 @@ function mountPiggy(el, f, mood) {
     if (act) return;
     if (mood !== 'sad') {
       oinkSound(); act = 'oink'; draw();
-      const bubble = document.createElement('div'); bubble.className = 'oink'; bubble.textContent = 'Oink oink!';
+      const bubble = document.createElement('div'); bubble.className = 'oink'; bubble.textContent = L('Oink oink!');
       el.appendChild(bubble);
       later(700, () => dollarRain(5000));
       later(1900, () => { act = null; draw(); });

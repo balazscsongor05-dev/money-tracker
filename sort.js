@@ -23,9 +23,9 @@ function sortCardHtml(m) {
   const list = unsortedIn(m);
   if (!list.length) return '';
   const sum = list.reduce((a, t) => a + Math.abs(hufOf(t) || 0), 0);
-  return `<section class="card sortcard"><h2>${list.length} transaction${list.length === 1 ? '' : 's'} without a category</h2>
-    <p class="muted small">${esc(fmt(sum))} is in “Other” this month. Sorting it makes your charts, reports and suggestions accurate, and the app remembers each shop.</p>
-    <button class="primary" data-sortgo="${esc(m)}" style="width:100%">🗂 Sort them</button></section>`;
+  return `<section class="card sortcard"><h2>${Ln(list.length, '{n} transaction without a category', '{n} transactions without a category')}</h2>
+    <p class="muted small">${L('{amount} is in “{cat}” this month. Sorting it makes your charts, reports and suggestions accurate, and the app remembers each shop.', { amount: esc(fmt(sum)), cat: esc(cn('Other')) })}</p>
+    <button class="primary" data-sortgo="${esc(m)}" style="width:100%">🗂 ${L('Sort them')}</button></section>`;
 }
 function wireSortButtons(root) { root.querySelectorAll('[data-sortgo]').forEach(b => b.onclick = () => openSorter(b.dataset.sortgo)); }
 
@@ -41,17 +41,17 @@ function openSorter(m) {
     const other = state.categories.filter(c => c.kind === 'ignore' || c.kind === 'invest').map(c => c.name);
     const btn = c => `<button class="chipbtn" data-pick="${esc(c)}">${esc(catLabel(c))}</button>`;
     sheet.show(`
-      <div class="sorthead"><span class="muted small">${done.length} sorted · ${left} to go</span><button class="linkbtn" id="sClose">Done</button></div>
+      <div class="sorthead"><span class="muted small">${L('{n} sorted · {left} to go', { n: done.length, left })}</span><button class="linkbtn" id="sClose">${L('Done')}</button></div>
       <div class="sorttx">
         <div class="desc">${esc(t.desc)}</div>
         <div class="meta muted small">${esc(dayLabel(t.date))} · ${esc(SRC_LABEL[srcOf(t)])}${t.currency !== BASE ? ` · ${esc(fmt(t.amount, t.currency))}` : ''}</div>
         <div class="sortamt ${inc ? 'pos' : ''}">${inc ? '+' : ''}${esc(fmt(hufOf(t) ?? t.amount))}</div>
       </div>
-      <label class="switchrow small"><input type="checkbox" id="sAlways" checked><span>Always put <b>${esc(key)}</b> here${same ? ` (also its ${same} other payment${same === 1 ? '' : 's'})` : ''}</span></label>
+      <label class="switchrow small"><input type="checkbox" id="sAlways" checked><span>${L('Always put <b>{shop}</b> here', { shop: esc(key) })}${same ? ' ' + Ln(same, '(also its {n} other payment)', '(also its {n} other payments)') : ''}</span></label>
       <div class="chips sortchips">${cats.map(btn).join('')}</div>
-      <details class="small"><summary>Not ${inc ? 'income' : 'spending'}…</summary><div class="chips sortchips" style="margin-top:.5rem">${other.map(btn).join('')}</div></details>
-      <div class="newcat"><input class="field" id="sNew" placeholder="+ New category, e.g. ${inc ? 'Scholarship' : 'Sport'}" autocomplete="off"><button id="sNewAdd">Add</button></div>
-      <div class="row2 sticky-actions"><button id="sBack" ${done.length ? '' : 'disabled'}>‹ Back</button><button id="sSkip">Skip</button></div>`);
+      <details class="small"><summary>${inc ? L('Not income…') : L('Not spending…')}</summary><div class="chips sortchips" style="margin-top:.5rem">${other.map(btn).join('')}</div></details>
+      <div class="newcat"><input class="field" id="sNew" placeholder="${esc(inc ? L('+ New category, e.g. Scholarship') : L('+ New category, e.g. Sport'))}" autocomplete="off"><button id="sNewAdd">${L('Add')}</button></div>
+      <div class="row2 sticky-actions"><button id="sBack" ${done.length ? '' : 'disabled'}>‹ ${L('Back')}</button><button id="sSkip">${L('Skip')}</button></div>`);
     $('#sClose').onclick = finish;
     $('#sSkip').onclick = () => { i++; show(); };
     $('#sBack').onclick = () => { const step = done.pop(); undo(step); i = queue.indexOf(step.t); show(); };
@@ -71,7 +71,7 @@ function openSorter(m) {
     const addNew = () => {
       const name = $('#sNew').value.trim().replace(/\s+/g, ' ');
       if (!name) { $('#sNew').focus(); return; }
-      const ex = state.categories.find(c => c.name.toLowerCase() === name.toLowerCase());
+      const ex = state.categories.find(c => c.name.toLowerCase() === name.toLowerCase() || cn(c.name).toLowerCase() === name.toLowerCase());
       if (!ex) state.categories.push({ name, kind: inc ? 'income' : 'expense' });
       pick(ex ? ex.name : name);
     };
@@ -87,7 +87,7 @@ function openSorter(m) {
   const finish = () => {
     sheet.hide(); render();
     const n = done.length, auto = done.reduce((a, s) => a + s.auto.length, 0), left = unsortedIn(m).length;
-    if (n) toast(`Sorted ${n} transaction${n === 1 ? '' : 's'}${auto ? ` and ${auto} more from the same shops` : ''}.${left ? ` ${left} left in “Other”.` : ' Nothing left in “Other” ✓'}`);
+    if (n) toast(Ln(n, 'Sorted {n} transaction', 'Sorted {n} transactions') + (auto ? ' ' + L('and {n} more from the same shops', { n: auto }) : '') + '. ' + (left ? L('{n} left in “{cat}”.', { n: left, cat: esc(cn('Other')) }) : L('Nothing left in “{cat}” ✓', { cat: esc(cn('Other')) })));
   };
   show();
 }

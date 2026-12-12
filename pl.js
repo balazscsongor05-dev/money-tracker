@@ -24,23 +24,23 @@ function plData(year) {
     const names = {};
     cols.forEach(c => Object.entries(c.s[key]).forEach(([n, v]) => { names[n] = (names[n] || 0) + v; }));
     return Object.entries(names).filter(([, v]) => Math.round(v) !== 0).sort((a, b) => b[1] - a[1])
-      .map(([n]) => ({ kind: 'row', cat: n, label: n === CASH && cols.some(c => c.s.cash.itemised > 0) ? 'Cash, not itemised' : n, values: cols.map(c => c.s[key][n] || 0) }));
+      .map(([n]) => ({ kind: 'row', cat: n, label: n === CASH && cols.some(c => c.s.cash.itemised > 0) ? L('Cash, not itemised') : cn(n), values: cols.map(c => c.s[key][n] || 0) }));
   };
-  rows.push({ kind: 'head', label: 'Income' }, ...catRows('incByCat'), { kind: 'sum', label: 'Total income', values: cols.map(c => c.s.inc) });
-  rows.push({ kind: 'head', label: 'Spending' }, ...catRows('byCat'), { kind: 'sum', label: 'Total spending', values: cols.map(c => c.s.sp) });
-  rows.push({ kind: 'result', label: 'Result (kept)', values: cols.map(c => c.s.net) });
+  rows.push({ kind: 'head', label: L('Income') }, ...catRows('incByCat'), { kind: 'sum', id: 'inc', label: L('Total income'), values: cols.map(c => c.s.inc) });
+  rows.push({ kind: 'head', label: L('Spending') }, ...catRows('byCat'), { kind: 'sum', label: L('Total spending'), values: cols.map(c => c.s.sp) });
+  rows.push({ kind: 'result', label: L('Result (kept)'), values: cols.map(c => c.s.net) });
   const below = [
-    ['Into investments', cols.map(c => c.s.inv)],
-    ['Into savings (net)', cols.map(c => c.s.txs.reduce((a, t) => !t.loan && t.acct !== 'savings' && catOf(t) === R(SAVINGS) ? a - (hufOf(t) || 0) : a, 0))],
-    ['Lent to others', cols.map(c => c.lm.lentOut)], ['Paid back to you', cols.map(c => c.lm.lentBack)],
-    ['Borrowed', cols.map(c => c.lm.borrowedIn)], ['You paid back', cols.map(c => c.lm.borrowedBack)],
+    [L('Into investments'), cols.map(c => c.s.inv)],
+    [L('Into savings (net)'), cols.map(c => c.s.txs.reduce((a, t) => !t.loan && t.acct !== 'savings' && catOf(t) === R(SAVINGS) ? a - (hufOf(t) || 0) : a, 0))],
+    [L('Lent to others'), cols.map(c => c.lm.lentOut)], [L('Paid back to you'), cols.map(c => c.lm.lentBack)],
+    [L('Borrowed'), cols.map(c => c.lm.borrowedIn)], [L('You paid back'), cols.map(c => c.lm.borrowedBack)],
   ].filter(([, v]) => v.some(x => Math.round(x) !== 0));
-  if (below.length) rows.push({ kind: 'head', label: 'Below the line', note: 'money moved, not profit or loss' }, ...below.map(([label, values]) => ({ kind: 'row', label, values })));
+  if (below.length) rows.push({ kind: 'head', label: L('Below the line'), note: L('money moved, not profit or loss') }, ...below.map(([label, values]) => ({ kind: 'row', label, values })));
   rows.forEach(r => { if (r.values) r.total = sum(r.values); });
   // Savings rate per month and for the year
-  const inc = rows.find(r => r.label === 'Total income'), res = rows.find(r => r.kind === 'result');
+  const inc = rows.find(r => r.id === 'inc'), res = rows.find(r => r.kind === 'result');
   const rate = (n, i) => (i > 0 ? n / i : null);
-  rows.splice(rows.indexOf(res) + 1, 0, { kind: 'pct', label: 'Savings rate', values: res.values.map((v, i) => rate(v, inc.values[i])), total: rate(res.total, inc.total) });
+  rows.splice(rows.indexOf(res) + 1, 0, { kind: 'pct', label: L('Savings rate'), values: res.values.map((v, i) => rate(v, inc.values[i])), total: rate(res.total, inc.total) });
   return { year, ms, rows };
 }
 
@@ -49,7 +49,7 @@ function renderPL(view) {
   if (!ui.plYear || !years.includes(ui.plYear)) ui.plYear = (ui.month || years[0]).slice(0, 4);
   const d = plData(ui.plYear), n = d.ms.length;
   const now = todayISO().slice(0, 7);
-  const num = v => v == null ? '–' : Math.round(v).toLocaleString('hu-HU');
+  const num = v => v == null ? '–' : Math.round(v).toLocaleString(LOC() || 'hu-HU');
   const cell = (r, v, i) => {
     if (r.kind === 'pct') return `<td class="num">${v == null ? '–' : pct(v)}</td>`;
     const neg = v < -0.5 && (r.kind === 'result' || r.kind === 'sum');
@@ -63,12 +63,12 @@ function renderPL(view) {
   }).join('');
   view.innerHTML = `${ovSwitch()}
     ${reportButtonsHtml(ui.month && ui.month.startsWith(ui.plYear) ? ui.month : d.ms[d.ms.length - 1] || ui.plYear + '-12', ui.plYear)}
-    <p class="muted small">${esc(d.year)}, in forints. Tap a number to see its transactions. Swipe the table sideways.</p>
+    <p class="muted small">${L('{year}, in forints. Tap a number to see its transactions. Swipe the table sideways.', { year: esc(d.year) })}</p>
     <div class="card plcard"><div class="plwrap" id="plwrap"><table class="pl">
-      <thead><tr><th></th>${d.ms.map(m => `<th class="num">${esc(monthLabel(m, 'short'))}${m === now ? '*' : ''}</th>`).join('')}<th class="num">Total</th><th class="num">Avg</th></tr></thead>
+      <thead><tr><th></th>${d.ms.map(m => `<th class="num">${esc(monthLabel(m, 'short'))}${m === now ? '*' : ''}</th>`).join('')}<th class="num">${L('Total')}</th><th class="num">${L('Avg')}</th></tr></thead>
       <tbody>${body}</tbody></table></div></div>
-    ${d.ms.includes(now) ? '<p class="hint">* This month isn\'t over yet; it\'s included in the total and the average.</p>' : ''}
-    <button style="width:100%;margin-top:.75rem" id="plShare">Share as a spreadsheet (CSV)</button>`;
+    ${d.ms.includes(now) ? `<p class="hint">* ${L('This month isn\'t over yet; it\'s included in the total and the average.')}</p>` : ''}
+    <button style="width:100%;margin-top:.75rem" id="plShare">${L('Share as a spreadsheet (CSV)')}</button>`;
   wireOvSwitch(view);
   wireReportButtons(view);
   const wrap = $('#plwrap'); wrap.scrollLeft = wrap.scrollWidth; // latest months, total and average in view
@@ -81,16 +81,16 @@ function renderPL(view) {
 // CSV for Excel / Numbers (semicolon-separated, as Hungarian Excel expects).
 async function sharePL(d) {
   const q = s => /[;"\n]/.test(s) ? `"${String(s).replace(/"/g, '""')}"` : s;
-  const lines = [['', ...d.ms, 'Total', 'Average'].map(q).join(';')];
+  const lines = [['', ...d.ms, L('Total'), L('Average')].map(q).join(';')];
   for (const r of d.rows) {
     if (r.kind === 'head') { lines.push(q(r.label)); continue; }
     const avg = r.kind === 'pct' ? r.total : r.total / d.ms.length;
     const f = v => v == null ? '' : r.kind === 'pct' ? (Math.round(v * 1000) / 10).toString().replace('.', ',') + '%' : String(Math.round(v));
     lines.push([q(r.label), ...r.values.map(f), f(r.total), f(avg)].join(';'));
   }
-  const file = new File(['﻿' + lines.join('\r\n')], `profit-and-loss-${d.year}.csv`, { type: 'text/csv' });
+  const file = new File(['﻿' + lines.join('\r\n')], `${L('profit-and-loss')}-${d.year}.csv`, { type: 'text/csv' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: `Profit and loss ${d.year}` }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    try { await navigator.share({ files: [file], title: L('Profit and loss {year}', { year: d.year }) }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(file); a.download = file.name; a.click();
@@ -98,7 +98,7 @@ async function sharePL(d) {
 }
 
 // Summary | Profit & loss switch at the top of Overview.
-const ovSwitch = () => `<div class="seg ovseg"><button type="button" data-ov="summary" class="${ui.ov !== 'pl' ? 'on' : ''}">Summary</button><button type="button" data-ov="pl" class="${ui.ov === 'pl' ? 'on' : ''}">Profit &amp; loss</button></div>`;
+const ovSwitch = () => `<div class="seg ovseg"><button type="button" data-ov="summary" class="${ui.ov !== 'pl' ? 'on' : ''}">${L('Summary')}</button><button type="button" data-ov="pl" class="${ui.ov === 'pl' ? 'on' : ''}">${L('Profit &amp; loss')}</button></div>`;
 function wireOvSwitch(root) {
   root.querySelectorAll('[data-ov]').forEach(b => b.onclick = () => { ui.ov = b.dataset.ov; if (ui.ov === 'pl') ui.plYear = null; render(); });
 }

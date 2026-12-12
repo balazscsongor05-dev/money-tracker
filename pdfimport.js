@@ -67,7 +67,7 @@ function parseStatementPdf(lines) {
   if (/K&H Bank/.test(all) && /^BANKSZÁMLAKIVONAT/m.test(all)) return parseKhPdf(lines);
   if (/Account summary/.test(all) && /Revolut Securities/.test(all)) return parseRevolutInvestPdf(lines);
   if (/Egyedi kivonat/.test(all) && /Folyószámlák/.test(all)) return parseRevolutBankPdf(lines);
-  throw new Error('This PDF isn\'t a statement the app can read. It reads Revolut account statements (in Hungarian), Revolut Invest statements and Lightyear statements.');
+  throw new Error(L('This PDF isn\'t a statement the app can read. It reads Revolut account statements (in Hungarian), Revolut Invest statements and Lightyear statements.'));
 }
 
 /* ---------- Revolut account statement ---------- */
@@ -164,7 +164,7 @@ function parseRevolutInvestPdf(lines) {
   }
   // Holdings are only trusted when they add up to the positions value (so a layout change can't make up numbers).
   for (const v of res.values) if (Math.abs(v.holdings.reduce((a, h) => a + h.value, 0) + v.cash - v.amount) > Math.max(0.05, v.amount * 0.002)) { v.holdings = null; v.cash = null; }
-  if (!res.values.length || !to) throw new Error('Couldn\'t find the account totals in this Revolut Invest statement.');
+  if (!res.values.length || !to) throw new Error(L('Couldn\'t find the account totals in this Revolut Invest statement.'));
   return res;
 }
 
@@ -173,7 +173,7 @@ function parseLightyearPdf(lines) {
   const tot = lines.find(l => /^Portfólió összesen/.test(l.text));
   const vd = lines.find(l => /^Értéknap:/.test(l.text)) || lines.find(l => /^Időszak:/.test(l.text));
   const date = vd ? huDate(vd.text.split(/[–-]/).pop()) : null;
-  if (!tot || !date) throw new Error('Couldn\'t find the portfolio total in this Lightyear statement.');
+  if (!tot || !date) throw new Error(L('Couldn\'t find the portfolio total in this Lightyear statement.'));
   const txt = tot.items.slice(1).map(i => i.s).join(' ');
   const res = { name: 'Lightyear', cur: curOfSymbol(txt) || 'HUF', date, amount: huNum(txt), holdings: [], cash: 0 };
   // "Portfólió összetétele": ticker, name, ISIN, quantity, value (in the share's currency), value in forints;
@@ -253,7 +253,7 @@ function parseKhPdf(lines) {
   }
   const close = res.balances.find(b => b.kind === 'close');
   res.checked = !!(close && bal != null && Math.abs(bal - close.amount) < 0.01);
-  if (!res.txs.length && !res.balances.length) throw new Error('Couldn\'t find any transactions in this K&H statement.');
+  if (!res.txs.length && !res.balances.length) throw new Error(L('Couldn\'t find any transactions in this K&H statement.'));
   return res;
 }
 
