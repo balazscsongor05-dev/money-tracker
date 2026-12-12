@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.27';
+const APP_VERSION = '1.28';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -222,6 +222,8 @@ async function ensureRates() {
   for (const t of state.txs) want(t.currency, t.date);
   // Balance-sheet values in other currencies are shown at today's rate (and at month ends in between).
   for (const i of state.items) for (const x of i.snaps) { want(i.cur, x.date); want(i.cur, today0); }
+  for (const i of state.items) if (i.holdings) for (const h of i.holdings.list) { want(h.cur, i.holdings.date); want(h.cur, today0); }
+  for (const p of Object.values(state.prices || {})) want(p.cur, today0);
   for (const x of [...state.savings, ...state.bankSnaps]) if (x.amount) { want(x.cur, x.date); want(x.cur, today0); }
   let changed = false;
   for (const [cur, { min, max }] of Object.entries(need)) {
@@ -1453,7 +1455,9 @@ let resizeT; addEventListener('resize', () => { clearTimeout(resizeT); resizeT =
   catch (e) { toast('Storage is unavailable, so data won\'t be kept after closing. (Private browsing?)', true); }
   render();
   ensureRates();
-  addEventListener('online', () => { fxFailed.clear(); ensureRates(); });
+  refreshPrices();
+  addEventListener('online', () => { fxFailed.clear(); ensureRates(); refreshPrices(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshPrices(); });
   window.appReady = true;
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) { setupUpdates(); if (state.push && state.push.on) syncReminders().catch(() => {}); }

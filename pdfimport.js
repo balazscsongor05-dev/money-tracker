@@ -3,8 +3,8 @@
    Four kinds are recognised:
      • Revolut account statement ("Egyedi kivonat", Hungarian): current-account transactions with the balance after
        each one, savings (vault) opening and closing balances, daily savings interest per vault, the holder's name.
-     • Revolut Invest account statement (English): total value per currency at the end of the period.
-     • Lightyear statement (Hungarian): portfolio total on the value date.
+     • Revolut Invest account statement (English): total value per currency at the end of the period, and each holding.
+     • Lightyear statement (Hungarian): portfolio total on the value date, and each holding.
      • K&H bank account statement ("Bankszámlakivonat"): transactions, opening and closing balance, holder's name.
    Nothing leaves the phone. The parsers work on text lines, so they can be tested on a computer too. */
 
@@ -32,6 +32,7 @@ const huNum = s => Number(String(s).replace(/[^\d,\-]/g, '').replace(',', '.'));
 // "US$164.50", "€1,234.56" -> number
 const enNum = s => Number(String(s).replace(/[^\d.\-]/g, ''));
 const HU_AMOUNTS = /-?\d{1,3}(?:[   ]\d{3})*,\d{2}/g;
+const ISIN_RE = /^[A-Z]{2}[A-Z0-9]{9}\d$/;
 const curOfSymbol = s => /HUF|Ft/.test(s) ? 'HUF' : /€|EUR/.test(s) ? 'EUR' : /\$|USD/.test(s) ? 'USD' : /£|GBP/.test(s) ? 'GBP' : null;
 
 // pdf.js text items -> lines [{ p, y, items: [{ x, s }], text }], top to bottom, page by page.
@@ -146,15 +147,23 @@ function parseRevolutInvestPdf(lines) {
   const res = { kind: 'invest', values: [] };
   const per = lines.find(l => /Period/.test(l.text) && / - /.test(l.text));
   const to = per ? enDate(per.text.split(' - ').pop()) : null;
-  let cur = null;
+  let cur = null, sec = null, cash = {};
   for (const l of lines) {
-    const m = l.text.match(/^([A-Z]{3}) Account summary$/);
-    if (m) { cur = m[1]; continue; }
-    if (cur && /^Total\b/.test(l.text) && l.items.length >= 2) {
-      if (!res.values.some(v => v.cur === cur)) res.values.push({ name: `Revolut Invest (${cur})`, cur, date: to, amount: enNum(l.items[l.items.length - 1].s) });
-      cur = null;
+    const m = l.text.match(/^([A-Z]{3}) (Account summary|Portfolio breakdown|Transactions)$/);
+    if (m) { cur = m[1]; sec = m[2]; continue; }
+    const v = res.values.find(x => x.cur === cur);
+    if (sec === 'Account summary' && /^Total\b/.test(l.text) && l.items.length >= 2) {
+      if (!v) res.values.push({ name: `Revolut Invest (${cur})`, cur, date: to, amount: enNum(l.items[l.items.length - 1].s), holdings: [], cash: cash[cur] || 0 });
+    } else if (sec === 'Account summary' && /^Cash value\*/.test(l.text)) cash[cur] = enNum(l.items[l.items.length - 1].s);
+    else if (sec === 'Portfolio breakdown' && v) {
+      // Symbol, company, ISIN, quantity, price, value, % of portfolio
+      const k = l.items.findIndex(i => ISIN_RE.test(i.s));
+      if (k > 0 && l.items.length >= k + 4) v.holdings.push({ isin: l.items[k].s, ticker: l.items[0].s, name: l.items.slice(1, k).map(i => i.s).join(' ') || l.items[0].s,
+        qty: enNum(l.items[k + 1].s), cur: curOfSymbol(l.items[k + 3].s) || cur, value: enNum(l.items[k + 3].s) });
     }
   }
+  // Holdings are only trusted when they add up to the positions value (so a layout change can't make up numbers).
+  for (const v of res.values) if (Math.abs(v.holdings.reduce((a, h) => a + h.value, 0) + v.cash - v.amount) > Math.max(0.05, v.amount * 0.002)) { v.holdings = null; v.cash = null; }
   if (!res.values.length || !to) throw new Error('Couldn\'t find the account totals in this Revolut Invest statement.');
   return res;
 }
@@ -166,7 +175,21 @@ function parseLightyearPdf(lines) {
   const date = vd ? huDate(vd.text.split(/[–-]/).pop()) : null;
   if (!tot || !date) throw new Error('Couldn\'t find the portfolio total in this Lightyear statement.');
   const txt = tot.items.slice(1).map(i => i.s).join(' ');
-  return { kind: 'invest', values: [{ name: 'Lightyear', cur: curOfSymbol(txt) || 'HUF', date, amount: huNum(txt) }] };
+  const res = { name: 'Lightyear', cur: curOfSymbol(txt) || 'HUF', date, amount: huNum(txt), holdings: [], cash: 0 };
+  // "Portfólió összetétele": ticker, name, ISIN, quantity, value (in the share's currency), value in forints;
+  // then cash per currency. Numbers come split into pieces ("61", "070", "Ft"): group them by currency sign.
+  const groups = items => { const out = []; let g = []; for (const i of items) { g.push(i.s); if (/^(Ft|€|\$|£)$/.test(i.s)) { out.push(g.join(' ')); g = []; } } return out; };
+  const from = lines.findIndex(l => /^Portfólió összetétele/.test(l.text)), until = lines.indexOf(tot);
+  for (const l of from >= 0 ? lines.slice(from, until) : []) {
+    const k = l.items.findIndex(i => ISIN_RE.test(i.s));
+    if (k > 0 && /^\d+\.\d+$/.test((l.items[k + 1] || {}).s || '')) {
+      const g = groups(l.items.slice(k + 2));
+      if (g.length >= 2) res.holdings.push({ isin: l.items[k].s, ticker: k > 1 ? l.items[0].s : '', name: l.items.slice(k > 1 ? 1 : 0, k).map(i => i.s).join(' '),
+        qty: Number(l.items[k + 1].s), cur: curOfSymbol(g[0]) || 'EUR', value: huNum(g[0]), valueBase: huNum(g[g.length - 1]) });
+    } else if (/^Készpénz/.test(l.text)) { const g = groups(l.items); if (g.length) res.cash += huNum(g[g.length - 1]); }
+  }
+  if (Math.abs(res.holdings.reduce((a, h) => a + h.valueBase, 0) + res.cash - res.amount) > Math.max(5, res.amount * 0.002)) { res.holdings = null; res.cash = null; }
+  return { kind: 'invest', values: [res] };
 }
 
 /* ---------- K&H account statement ---------- */

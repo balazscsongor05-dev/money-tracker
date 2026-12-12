@@ -155,7 +155,9 @@ function itemAt(it, d, flowsHuf) {
   }
   // Money put in, in the investment's own currency
   const flows = (flowsHuf || []).map(f => { const r = it.cur === BASE ? 1 : rateOn(it.cur, f.date); return r ? { date: f.date, v: f.huf / r } : null; }).filter(Boolean);
-  const a = anchoredAt(snaps, flows, d, true);
+  // Today, with prices: shares × today's price + cash on the statement + money put in since the statement (prices.js)
+  const lv = liveOf(it, d);
+  const a = lv ? { ...anchoredAt([{ date: it.holdings.date, amount: lv.amount }], flows, d, true), asOf: it.holdings.date, live: lv } : anchoredAt(snaps, flows, d, true);
   if (!a) return null;
   const v = toHuf(a.v, it.cur, d);
   return v == null ? null : { ...a, v, since: toHuf(a.since, it.cur, d) };
@@ -221,6 +223,7 @@ const asOfText = r => {
   if (r.key === 'lent' || r.key === 'owe') return 'open loans';
   if (r.key === 'invest') return 'money put in, not its value';
   if (r.key === 'prepaid') return 'spread costs not used up yet';
+  if (r.live) return `today's prices${r.live.partial ? ' (some from the statement)' : ''}${r.since && Math.round(r.since) ? `, ${r.since > 0 ? '+' : '−'}${fmt(Math.abs(r.since))} put in since ${dayText(r.asOf)}` : ''}`;
   if (r.est) return 'from your transfers; tap to enter the balance';
   if (!r.asOf) return 'tap to enter';
   const s = r.since && Math.round(r.since) ? `, ${r.since > 0 ? '+' : '−'}${fmt(Math.abs(r.since))} ${r.key === 'savings' ? 'moved' : 'put in'} since` : '';
@@ -247,6 +250,7 @@ function renderWealth(view) {
       <div class="bsnet"><span>Net worth</span><b>${esc(fmt(bs.net))}</b></div>
       <button style="width:100%;margin-top:.9rem" id="addItem">＋ Add investment or something else</button>
     </section>
+    ${holdingsCardHtml()}
     <section class="card plcard"><h2 style="padding:1rem 1rem 0">Month by month</h2><div class="plwrap" id="bswrap">${historyTable(ms)}</div></section>
     <p class="hint">Month columns show the last day of each month (this month: today). <b>To keep it up to date</b>, import your Revolut statement as a <b>PDF</b> now and then: it brings your balance, your savings and their interest. Lightyear and Revolut Invest PDFs update your investments.</p>
     <button class="primary" style="width:100%;margin:.25rem 0 1rem" data-action="import">Import statement (PDF or CSV)</button>` : `
@@ -257,6 +261,8 @@ function renderWealth(view) {
   if (!ms.length) return;
   netWorthChart($('#nwChart'), ms.slice(-6));
   wirePiggyCard(view, bs, prevEnd);
+  wireHoldingsCard();
+  refreshPrices();
   const w = $('#bswrap'); w.scrollLeft = w.scrollWidth;
   $('#addItem').onclick = () => openItemForm(null);
   view.querySelectorAll('[data-bs]').forEach(li => li.onclick = () => {
@@ -517,6 +523,8 @@ function applyInvestPdf(res) {
     if (!it) { it = { id: newItemId(), name: v.name, type: 'invest', cur: v.cur, snaps: [] }; state.items.push(it); }
     it.snaps = it.snaps.filter(s => s.date !== v.date);
     it.snaps.push({ date: v.date, amount: v.amount, src: 'pdf' });
+    // Each holding, for live prices (prices.js). An older statement doesn't replace newer holdings.
+    if (v.holdings && v.holdings.length && (!it.holdings || it.holdings.date <= v.date)) it.holdings = { date: v.date, list: v.holdings, cash: v.cash || 0 };
     out.push(`${v.name} ${fmt(v.amount, v.cur)} on ${dayText(v.date)}`);
   }
   return out;

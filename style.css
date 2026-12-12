@@ -391,3 +391,12 @@ details.deleted summary { color: var(--muted); font-size: .9rem; cursor: pointer
 .cb-amt { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cb-track { height: 7px; border-radius: 4px; background: var(--hover); overflow: hidden; }
 .cb-track i { display: block; height: 100%; border-radius: 4px; }
+
+/* Investments: each holding with today's price */
+.holdhead { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; font-size: 1rem; margin: 1rem 0 .1rem; }
+.holdhead:first-of-type { margin-top: .5rem; }
+.holdlist li > div { flex: 1; min-width: 0; }
+.chg { font-weight: 600; }
+.chg.up, .of.up { color: var(--good) !important; }
+.chg.down, .of.down { color: var(--bad) !important; }
+.holdcard > p { margin: .8rem 0; }
