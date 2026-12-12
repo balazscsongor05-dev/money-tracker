@@ -60,7 +60,7 @@ function categoriesCardHtml() {
     <p class="muted small">Tap one to rename it, change its type, add subcategories, merge it into another, delete it or edit its shop rules.</p>
     ${KIND_ORDER.map(k => {
       const cs = catTree(k);
-      return cs.length ? `<h3 class="small muted cathead">${esc(KIND_LABEL[k])}</h3><ul class="list catlist">${cs.map(({ c, sub }) => `<li data-catedit="${esc(c.name)}" class="${sub ? 'subcat' : ''}"><span>${sub ? '<span class="muted">↳</span> ' : ''}${esc(c.name)}${lockedCat(c.name) ? ' <span class="muted small">🔒</span>' : ''}</span><span class="muted small">${use[c.name] || 0} ›</span></li>`).join('')}</ul>` : '';
+      return cs.length ? `<h3 class="small muted cathead">${esc(KIND_LABEL[k])}</h3><ul class="list catlist">${cs.map(({ c, sub }) => `<li data-catedit="${esc(c.name)}" class="${sub ? 'subcat' : ''}"><span class="catname">${sub ? '<span class="muted" style="margin-right:.4rem">↳</span>' : ''}${catIcon(c.name, true)}${esc(c.name)}${lockedCat(c.name) ? ' <span class="muted small">🔒</span>' : ''}</span><span class="muted small">${use[c.name] || 0} ›</span></li>`).join('')}</ul>` : '';
     }).join('')}
     <button class="primary" style="width:100%;margin-top:.75rem" data-catnew>+ New category</button></section>`;
 }
@@ -208,4 +208,57 @@ function moveCategory(from, to, merge) {
   }
   state.categories = state.categories.filter(x => x !== c);
   if (ui.catFilter === from) ui.catFilter = to;
+}
+
+/* ---------- Category icons: a coloured circle with a line icon ----------
+   Built-in categories keep theirs when renamed (by role); subcategories use their main category's; your own
+   categories get a colour from their name and an icon for their type. */
+const ICON = {
+  cart: 'M3 4h2l2.4 10.2a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 8H6.2M9 20h.01M17 20h.01',
+  food: 'M7 3v8M5 3v4a2 2 0 0 0 4 0V3M7 11v10M17 3c-2 1-3 4-3 7h3v11',
+  bus: 'M6 17V6a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v11M4 17h16M8 21v-4M16 21v-4M6 11h12',
+  bag: 'M5 8h14l-1 13H6zM9 8V6a3 3 0 0 1 6 0v2',
+  bolt: 'M13 2L4 14h7l-1 8 9-12h-7z',
+  repeat: 'M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4',
+  heart: 'M20.8 5.6a5 5 0 0 0-7.6.6L12 7.5l-1.2-1.3a5 5 0 0 0-7.6 6.5L12 21l8.8-8.3a5 5 0 0 0 0-7.1z',
+  plane: 'M10 14l-6-2 1-2 7 1 5-6a1.5 1.5 0 0 1 2 2l-6 5 1 7-2 1-2-6-3 2v3l-1.5.5L4.5 17 2 15.5 2.5 14h3z',
+  ticket: 'M3 8a2 2 0 0 0 0 4v4h18v-4a2 2 0 0 1 0-4V4H3zM14 4v16',
+  bank: 'M3 10l9-6 9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 21h18',
+  cash: 'M3 6h18v12H3zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM6 9v.01M18 15v.01',
+  out: 'M7 17L17 7M8 7h9v9',
+  in: 'M17 7L7 17M16 17H7V8',
+  dots: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12h.01M12 12h.01M16 12h.01',
+  briefcase: 'M3 8h18v12H3zM8 8V5h8v3M3 13h18',
+  percent: 'M19 5L5 19M7 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
+  refund: 'M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3',
+  plus: 'M12 5v14M5 12h14',
+  coin: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v10M9.5 9.5c0-1.2 1.1-2 2.5-2s2.5.8 2.5 2-1.1 1.7-2.5 2-2.5.8-2.5 2 1.1 2 2.5 2 2.5-.8 2.5-2',
+  chart: 'M4 18l5-6 4 3 7-9M14 6h6v6',
+  vault: 'M4 5h16v14H4zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 12h.01M4 19v2M20 19v2',
+  eyeoff: 'M3 3l18 18M10.6 5.1A9.8 9.8 0 0 1 12 5c5 0 9 5 9 7a11 11 0 0 1-2.3 3.2M6.2 6.2C4 7.7 3 10.5 3 12c0 2 4 7 9 7a9.6 9.6 0 0 0 4.6-1.2M9.9 9.9a3 3 0 0 0 4.2 4.2',
+  hand: 'M7 11l3-3 3 2 4-4 4 4-6 6-3-2-2 2-4-4zM3 13l4 4',
+  tag: 'M3 12V3h9l9 9-9 9zM7.5 7.5h.01',
+};
+let catLookTable = null; // built on first use: CASH, VIA and IGN come from app.js, which loads after this file
+const CAT_LOOK = () => catLookTable || (catLookTable = {
+  'Groceries': ['cart', '#2F8F66'], 'Eating out': ['food', '#D0661F'], 'Transport': ['bus', '#3A7BD5'], 'Shopping': ['bag', '#D04F8A'],
+  'Bills & utilities': ['bolt', '#C99A0E'], 'Subscriptions': ['repeat', '#8B5CC9'], 'Health & beauty': ['heart', '#D9475B'],
+  'Travel': ['plane', '#2A9DA8'], 'Entertainment': ['ticket', '#C9483F'], 'Bank fees': ['bank', '#6B7A72'], [CASH]: ['cash', '#3E9A57'],
+  'Transfers out': ['out', '#7A8A99'], 'Other': ['dots', '#8A8F7A'],
+  'Salary': ['briefcase', '#1F7A57'], [VIA]: ['bank', '#2F8F66'], 'Interest': ['percent', '#B8860B'], 'Transfers in': ['in', '#3A7BD5'],
+  'Refunds': ['refund', '#2A9DA8'], 'Other income': ['coin', '#C99A0E'], 'Investments': ['chart', '#7A55C2'],
+  'Savings': ['vault', '#1F7A57'], 'Top-ups': ['plus', '#7A8A99'], [IGN]: ['eyeoff', '#8A8F86'], [LOAN_CAT]: ['hand', '#C77B3A'],
+});
+const CAT_PALETTE = ['#2F8F66', '#D0661F', '#3A7BD5', '#D04F8A', '#8B5CC9', '#2A9DA8', '#C99A0E', '#C9483F'];
+const KIND_ICON = { expense: 'tag', income: 'coin', invest: 'chart', ignore: 'eyeoff' };
+function catLook(name) {
+  const top = topOf(name), built = CAT_LOOK()[roleOf(top)] || CAT_LOOK()[top];
+  if (built) return { icon: built[0], color: built[1] };
+  let h = 0; for (const ch of top) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return { icon: KIND_ICON[kindOf(top)] || 'tag', color: CAT_PALETTE[h % CAT_PALETTE.length] };
+}
+const catColor = name => catLook(name).color;
+function catIcon(name, small) {
+  const { icon, color } = catLook(name);
+  return `<span class="caticon${small ? ' sm' : ''}" style="--c:${color}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[icon]}"/></svg></span>`;
 }

@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.26';
+const APP_VERSION = '1.27';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -495,18 +495,13 @@ function niceStep(v) {
 function categoryChart(el, s) {
   const data = Object.entries(s.byCat).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
   if (!data.length) { el.innerHTML = '<p class="muted">No spending this month.</p>'; return; }
-  const W = el.clientWidth || 340, labelW = Math.min(130, W * 0.36), valW = 84, rowH = 34, barH = 16;
-  const plotW = Math.max(30, W - labelW - valW), max = data[0][1], H = data.length * rowH;
-  let svg = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Spending by category">`;
-  data.forEach(([c, v], i) => {
-    const y = i * rowH, w = Math.max(2, (v / max) * plotW);
+  const max = data[0][1];
+  el.innerHTML = '<ul class="catbars">' + data.map(([c, v], i) => {
     const lbl = c === CASH && s.cash.itemised > 0 ? 'Cash, not itemised' : c;
-    svg += `<text x="${labelW - 8}" y="${y + rowH / 2 + 4}" text-anchor="end">${esc(lbl.length > 18 ? lbl.slice(0, 17) + '…' : lbl)}</text>`;
-    svg += `<path d="${hbar(labelW, y + (rowH - barH) / 2, w, barH)}" fill="var(--series-1)"/>`;
-    svg += `<text x="${labelW + w + 6}" y="${y + rowH / 2 + 4}" class="tick">${esc(fmt(v))}</text>`;
-    svg += `<rect class="hit" data-i="${i}" x="0" y="${y}" width="${W}" height="${rowH}" rx="8"><title>${esc(lbl)}: ${esc(fmt(v))}, ${pct(v / s.sp)} of spending</title></rect>`;
-  });
-  el.innerHTML = svg + '</svg>';
+    return `<li><button class="catbar" data-i="${i}" aria-label="${esc(lbl)}: ${esc(fmt(v))}, ${pct(v / s.sp)} of spending">${catIcon(c)}
+      <span class="cb-main"><span class="cb-top"><span class="cb-name">${esc(lbl)}</span><span class="cb-amt">${esc(fmt(v))}</span></span>
+      <span class="cb-track"><i style="width:${Math.max(2, Math.round(v / max * 100))}%;background:${catColor(c)}"></i></span></span></button></li>`;
+  }).join('') + '</ul>';
   el.querySelectorAll('[data-i]').forEach(r => r.addEventListener('click', () => {
     const c = data[+r.dataset.i][0];
     if (childrenOf(c).some(x => s.bySub[x.name])) return openSplit(c, s);
@@ -649,7 +644,7 @@ function renderOverview(view) {
   if (s.unconv) sum += ` <span class="muted">${s.unconv} transaction${s.unconv === 1 ? '' : 's'} in other currencies ${s.unconv === 1 ? 'isn\'t' : 'aren\'t'} counted yet: exchange rates need an internet connection.</span>`;
   const top = s.counted.filter(({ t, v }) => !t.loan && kindOf(catOf(t)) === 'expense' && v < 0).sort((a, b) => a.v - b.v).slice(0, 5);
   const topIn = s.counted.filter(({ t, v }) => !t.loan && kindOf(catOf(t)) === 'income' && v > 0).sort((a, b) => b.v - a.v).slice(0, 5);
-  const ovRow = ({ t, v }) => `<li><div><div class="desc">${esc(t.desc)}</div><div class="meta"><span>${t.spread ? `share of ${esc(fmt(-hufOf(t)))} paid ${esc(dayText(t.date))}` : esc(dayLabel(t.date))} · ${esc(catLabel(catOf(t)))}${t.currency !== BASE && !t.spread ? ` · ${esc(fmt(Math.abs(t.amount), t.currency))}` : ''}</span>${t.spread ? spreadBtn(t) : delBtn(t)}</div></div><span class="amt ${v > 0 ? 'pos' : ''}">${v > 0 ? '+' : ''}${esc(fmt(Math.abs(v)))}</span></li>`;
+  const ovRow = ({ t, v }) => `<li>${catIcon(catOf(t))}<div><div class="desc">${esc(t.desc)}</div><div class="meta"><span>${t.spread ? `share of ${esc(fmt(-hufOf(t)))} paid ${esc(dayText(t.date))}` : esc(dayLabel(t.date))} · ${esc(catLabel(catOf(t)))}${t.currency !== BASE && !t.spread ? ` · ${esc(fmt(Math.abs(t.amount), t.currency))}` : ''}</span>${t.spread ? spreadBtn(t) : delBtn(t)}</div></div><span class="amt ${v > 0 ? 'pos' : ''}">${v > 0 ? '+' : ''}${esc(fmt(Math.abs(v)))}</span></li>`;
 
   view.innerHTML = `
     ${ovSwitch()}
@@ -956,7 +951,7 @@ function renderTxList() {
       const mark = t.manual ? `<span>${t.pay === 'cash' ? '💵 cash' : 'paid another way'}</span>` : t.acct === 'kh' ? '<span class="acctbadge">K&amp;H</span>' : hasAcct('kh') ? '<span class="acctbadge rev">Revolut</span>' : '';
       const ln = t.loan && loanById(t.loan);
       const loanChip = ln ? `<button class="rbtn" data-openloan="${esc(ln.id)}">🤝 ${t.loanPay ? (isLent(ln) ? `${esc(ln.person)} paid back` : `paid back ${esc(ln.person)}`) : (isLent(ln) ? `lent to ${esc(ln.person)}` : `borrowed from ${esc(ln.person)}`)}</button>` : '';
-      html += `<li class="${kindOf(c) === 'ignore' || ln ? 'ignored' : ''}"><div>${t.manual && !ln ? `<button class="desc editlink" data-edit="${esc(t.id)}">${esc(t.desc)} <span class="muted">✎</span></button>` : `<div class="desc">${esc(t.desc)}</div>`}<div class="meta">${ln ? loanChip : catSelect(c, `data-id="${esc(t.id)}" aria-label="Category"`, 'catsel', true)}${mark}${rBtn}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}${spreadBtn(t)}${delBtn(t)}</div></div>
+      html += `<li class="${kindOf(c) === 'ignore' || ln ? 'ignored' : ''}">${catIcon(ln ? LOAN_CAT : c)}<div>${t.manual && !ln ? `<button class="desc editlink" data-edit="${esc(t.id)}">${esc(t.desc)} <span class="muted">✎</span></button>` : `<div class="desc">${esc(t.desc)}</div>`}<div class="meta">${ln ? loanChip : catSelect(c, `data-id="${esc(t.id)}" aria-label="Category"`, 'catsel', true)}${mark}${rBtn}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}${spreadBtn(t)}${delBtn(t)}</div></div>
         <span class="amt ${t.amount > 0 ? 'pos' : ''}">${t.amount > 0 ? '+' : ''}${esc(fmt(t.amount, t.currency))}</span></li>`;
     }
     if (open) html += `<li class="rdetail">${receiptItemsHtml(r)}</li>`;

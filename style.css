@@ -371,3 +371,23 @@ details.deleted summary { color: var(--muted); font-size: .9rem; cursor: pointer
 .rain .bill { width: 42px; height: 22px; border-radius: 4px; background: #2e8b57; border: 2px solid #1f6b42; color: #e7f5ec; font-size: 13px; }
 .rain .coin { width: 24px; height: 24px; border-radius: 50%; background: #f5b82e; border: 2px solid #d99a12; color: #8a5a00; font-size: 12px; }
 @media (prefers-reduced-motion: reduce) { .pig-idle, .blink, .ear-wiggle, .pig-tail, .pig-coin { animation: none; } }
+
+/* Category icons */
+.caticon { flex: none; width: 38px; height: 38px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  color: var(--c); background: color-mix(in srgb, var(--c) 15%, var(--surface)); }
+.caticon svg { width: 19px; height: 19px; }
+.caticon.sm { width: 28px; height: 28px; margin-right: .55rem; vertical-align: middle; }
+.caticon.sm svg { width: 15px; height: 15px; }
+@media (prefers-color-scheme: dark) { .caticon { color: color-mix(in srgb, var(--c) 70%, #fff); background: color-mix(in srgb, var(--c) 28%, var(--surface)); } }
+.list li > .caticon + div { flex: 1; min-width: 0; }
+.list li.ignored > .caticon { opacity: .6; }
+.catname { display: inline-flex; align-items: center; min-width: 0; }
+.catbars { list-style: none; margin: 0; padding: 0; }
+.catbar { width: 100%; display: flex; align-items: center; gap: .75rem; padding: .5rem 0; border: none; background: none; border-radius: 12px; text-align: left; }
+.catbar:active { background: var(--hover); }
+.cb-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .35rem; }
+.cb-top { display: flex; justify-content: space-between; gap: .5rem; font-size: .95rem; }
+.cb-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-amt { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cb-track { height: 7px; border-radius: 4px; background: var(--hover); overflow: hidden; }
+.cb-track i { display: block; height: 100%; border-radius: 4px; }
