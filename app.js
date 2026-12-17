@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.30';
+const APP_VERSION = '1.31';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -658,6 +658,7 @@ function renderOverview(view) {
     ${reportButtonsHtml(ui.month, ui.month.slice(0, 4))}
     ${viaQuestionHtml()}
     ${backupCardHtml()}
+    ${bankCardHtml()}
     ${comingUpHtml()}
     <section class="card hero">
       <p class="hero-label">${L(s.net >= 0 ? 'Kept in {month}' : 'Overspent in {month}', { month: esc(monthLabel(ui.month)) })}</p>
@@ -694,6 +695,7 @@ function renderOverview(view) {
   wireOvSwitch(view);
   wireReportButtons(view);
   wireBackupCard(view);
+  wireBank(view);
   view.querySelectorAll('[data-via]').forEach(b => b.onclick = () => setIncomeVia(b.dataset.via === 'yes'));
   wireLoanRows(view);
   wireDeleteButtons(view);
@@ -960,7 +962,7 @@ function renderTxList() {
       const mark = t.manual ? `<span>${t.pay === 'cash' ? '💵 ' + L('cash') : L('paid another way')}</span>` : t.acct === 'kh' ? '<span class="acctbadge">K&amp;H</span>' : hasAcct('kh') ? '<span class="acctbadge rev">Revolut</span>' : '';
       const ln = t.loan && loanById(t.loan);
       const loanChip = ln ? `<button class="rbtn" data-openloan="${esc(ln.id)}">🤝 ${L(t.loanPay ? (isLent(ln) ? '{name} paid back' : 'paid back {name}') : (isLent(ln) ? 'lent to {name}' : 'borrowed from {name}'), { name: esc(ln.person) })}</button>` : '';
-      html += `<li class="${kindOf(c) === 'ignore' || ln ? 'ignored' : ''}">${catIcon(ln ? LOAN_CAT : c)}<div>${t.manual && !ln ? `<button class="desc editlink" data-edit="${esc(t.id)}">${esc(t.desc)} <span class="muted">✎</span></button>` : `<div class="desc">${esc(t.desc)}</div>`}<div class="meta">${ln ? loanChip : catSelect(c, `data-id="${esc(t.id)}" aria-label="${esc(L('Category'))}"`, 'catsel', true)}${mark}${rBtn}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}${spreadBtn(t)}${delBtn(t)}</div></div>
+      html += `<li class="${kindOf(c) === 'ignore' || ln ? 'ignored' : ''}">${catIcon(ln ? LOAN_CAT : c)}<div>${t.manual && !ln ? `<button class="desc editlink" data-edit="${esc(t.id)}">${esc(t.desc)} <span class="muted">✎</span></button>` : `<div class="desc">${esc(t.desc)}</div>`}<div class="meta">${ln ? loanChip : catSelect(c, `data-id="${esc(t.id)}" aria-label="${esc(L('Category'))}"`, 'catsel', true)}${mark}${t.pending ? `<span>⏳ ${L('pending')}</span>` : ''}${rBtn}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}${spreadBtn(t)}${delBtn(t)}</div></div>
         <span class="amt ${t.amount > 0 ? 'pos' : ''}">${t.amount > 0 ? '+' : ''}${esc(fmt(t.amount, t.currency))}</span></li>`;
     }
     if (open) html += `<li class="rdetail">${receiptItemsHtml(r)}</li>`;
@@ -1070,6 +1072,7 @@ function renderSettings(view) {
       <h3 class="small muted cathead" style="margin-top:1.1rem">${L('Language')}</h3>
       <div class="langpick" role="radiogroup" aria-label="${esc(L('Language'))}">${Object.entries({ hu: '🇭🇺', de: '🇩🇪', en: '🇬🇧' }).map(([k, f]) => `<button type="button" role="radio" aria-checked="${LANG === k}" class="chipbtn${LANG === k ? ' on' : ''}" data-lang="${k}">${f} ${LANGS[k]}</button>`).join('')}</div>
     </section>
+    ${bankSettingsHtml()}
     <section class="card">
       <h2>${L('Import from Revolut')}</h2>
       <ol class="steps">
@@ -1132,6 +1135,7 @@ function renderSettings(view) {
     <button id="updBtn" style="width:100%">${L('Check for updates')}</button>`;
   wireActions(view);
   $('#backupBtn').onclick = backup;
+  wireBank(view);
   wireThemeSwitch();
   view.querySelectorAll('[data-lang]').forEach(b => b.onclick = () => { if (b.dataset.lang === LANG) return; setLang(b.dataset.lang); render(); if (state.push && state.push.on) scheduleReminderSync(); toast(L('Language: {lang}', { lang: LANGS[LANG] })); });
   $('#viaBox').onchange = e => setIncomeVia(e.target.checked);
@@ -1148,7 +1152,7 @@ function renderSettings(view) {
   $('#clearBtn').onclick = () => {
     if (!state.txs.length && !state.receipts.length) return toast(L('There are no transactions to delete.'));
     if (!confirm(L('Delete all {n} transactions, {r} receipts and {l} loans, and your balance sheet values, from this phone? Your category rules are kept.', { n: state.txs.length, r: state.receipts.length, l: state.loans.length }))) return;
-    state.txs = []; state.receipts = []; state.loans = []; state.savings = []; state.wallet = []; state.items = []; state.bankSnaps = []; state.owner = null; state.khPeriods = []; ui.month = null; ui.catFilter = null; save(); render(); toast(L('All transactions deleted.'));
+    state.txs = []; state.receipts = []; state.loans = []; state.savings = []; state.wallet = []; state.items = []; state.bankSnaps = []; state.owner = null; state.khPeriods = []; if (state.bank) Object.assign(state.bank, { since: todayISO(), last: null }); ui.month = null; ui.catFilter = null; save(); render(); toast(L('All transactions deleted.'));
   };
   $('#ruleForm').onsubmit = e => {
     e.preventDefault();
@@ -1426,7 +1430,8 @@ $('#restoreFile').onchange = async e => {
     if (!Array.isArray(s.txs)) throw new Error();
     if (!confirm(L('Replace everything in the app with this backup ({n} transactions)?', { n: s.txs.length }))) return;
     if (!s.lastBackup) s.lastBackup = (f.name.match(/\d{4}-\d{2}-\d{2}/) || [null])[0]; // backups made before 1.30: the day is in the file name
-    state = migrate(s); fxDates = {}; linkReceipts(); ui.month = null; save(); render(); ensureRates(); toast(L('Restored {n} transactions.', { n: s.txs.length }));
+    const bank = state.bank; delete s.bank; // the bank connection belongs to this phone, not to the backup
+    state = migrate(s); if (bank) state.bank = { ...bank, last: null }; fxDates = {}; linkReceipts(); ui.month = null; save(); render(); ensureRates(); toast(L('Restored {n} transactions.', { n: s.txs.length }));
   } catch (err) { toast(L('That file is not a Money Tracker backup.'), true); }
 };
 $('#receiptFile').onchange = e => { const files = [...e.target.files]; e.target.value = ''; if (files.length) addReceipts(files); };
@@ -1490,6 +1495,7 @@ let resizeT; addEventListener('resize', () => { clearTimeout(resizeT); resizeT =
   render();
   ensureRates();
   refreshPrices();
+  startBank();
   addEventListener('online', () => { fxFailed.clear(); ensureRates(); refreshPrices(); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshPrices(); });
   window.appReady = true;

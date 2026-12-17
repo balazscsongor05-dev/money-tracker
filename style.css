@@ -409,3 +409,9 @@ details.deleted summary { color: var(--muted); font-size: .9rem; cursor: pointer
 .toggle input:checked + .track { background: var(--brand); }
 .toggle input:checked + .track .knob { transform: translateX(24px); }
 .toggle input:focus-visible + .track { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+/* Live bank connection */
+.bankrow { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.bankbal { font-size: 1.6rem; font-weight: 750; letter-spacing: -.02em; }
+.bankwarn { margin: .7rem 0; }
+.bankopen { background: var(--brand); color: #fff; border-color: var(--brand); font-weight: 650; }

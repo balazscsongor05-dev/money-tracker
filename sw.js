@@ -1,7 +1,7 @@
 // Offline support: network first (so updates arrive), cached copy when offline.
 // The receipt reader in ocr/, the PDF reader in pdf/ and the report maker in report/ are cached the first time they're used (not on install: they're big).
-const CACHE = 'money-v31';
-const FILES = ['./', './index.html', './style.css', './i18n.js', './lang.js', './receipt.js', './loans.js', './pl.js', './pdfimport.js', './wealth.js', './piggy.js', './report.js', './reminders.js', './prices.js', './sort.js', './budgets.js', './categories.js', './backup.js', './app.js', './manifest.webmanifest',
+const CACHE = 'money-v32';
+const FILES = ['./', './index.html', './style.css', './i18n.js', './lang.js', './receipt.js', './loans.js', './pl.js', './pdfimport.js', './wealth.js', './piggy.js', './report.js', './reminders.js', './prices.js', './sort.js', './budgets.js', './categories.js', './bank.js', './backup.js', './app.js', './manifest.webmanifest',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {

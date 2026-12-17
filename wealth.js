@@ -46,7 +46,7 @@ function bankAt(d, acct = 'revolut') {
   state.txs.forEach((t0, i) => { if (isBankTx(t0) && acctOf(t0) === acct) { const t = t0.bdate ? { ...t0, date: t0.bdate } : t0; (byCur[t.currency] || (byCur[t.currency] = [])).push({ t, i }); } });
   const snaps = (state.bankSnaps || []).filter(s => (s.acct || 'revolut') === acct);
   for (const s of snaps) (byCur[s.cur] || (byCur[s.cur] = []));
-  let total = 0, asOf = null, known = false, missing = false, byHand = false, baseFrom = null;
+  let total = 0, asOf = null, known = false, missing = false, byHand = false, live = false, baseFrom = null;
   for (const [cur, list] of Object.entries(byCur)) {
     // Last known balance on or before d. On a day with several transactions, the last one is the one nothing follows.
     const pts = list.filter(({ t }) => t.bal != null && t.date <= d);
@@ -60,7 +60,7 @@ function bankAt(d, acct = 'revolut') {
     let v, from, fromIdx = -1;
     // A balance you entered yourself counts from its day (also over the bank's figure for the same day); a later
     // statement takes over again.
-    if (snap && (!best || snap.date > best.t.date || (snap.src === 'manual' && snap.date === best.t.date))) { v = snap.amount; from = snap.date; if (snap.src === 'manual' && cur === BASE) byHand = true; }
+    if (snap && (!best || snap.date > best.t.date || (snap.src !== 'pdf' && snap.date === best.t.date))) { v = snap.amount; from = snap.date; if (snap.src === 'live' && cur === BASE) live = true; if (snap.src === 'manual' && cur === BASE) byHand = true; }
     else if (best) { v = best.t.bal; from = best.t.date; fromIdx = best.i; }
     else { if (list.some(({ t }) => t.date <= d)) missing = true; continue; }
     // Transactions after that without a balance (older imports) still move it.
@@ -74,7 +74,7 @@ function bankAt(d, acct = 'revolut') {
   // reaches past that day, its balance already has the real transfer in it, so the pending one drops out by itself.
   const pending = baseFrom ? pendingBankAt(d, baseFrom, acct) : 0;
   if (pending) total += pending;
-  if (known) return { v: total, asOf, missing, byHand, pending };
+  if (known) return { v: total, asOf, missing, byHand, live, pending };
   // No balance known yet for this account: still show loan transfers, so a loan alone can't make you look richer.
   const only = pendingBankAt(d, '', acct);
   return only ? { v: only, pendingOnly: true, missing } : (missing ? { v: null, missing } : null);
@@ -219,7 +219,7 @@ function wealthMonths() {
 const asOfText = r => {
   const sgn = v => `${v > 0 ? '+' : '−'}${fmt(Math.abs(v))}`;
   if (r.key.startsWith('bank') && r.pendingOnly) return L(r.v < 0 ? 'loan transfer out; tap to enter the balance, or import a statement' : 'loan transfer in; tap to enter the balance, or import a statement');
-  if (r.key.startsWith('bank')) return r.asOf ? L(r.byHand ? 'set by you {day}' : 'last balance {day}', { day: dayLabel(r.asOf) }) + (r.pending ? ', ' + L('{amount} loan transfer not on a statement yet', { amount: sgn(r.pending) }) : '') : L('tap to enter, or import a statement');
+  if (r.key.startsWith('bank')) return r.asOf ? L(r.byHand ? 'set by you {day}' : r.live ? 'from the bank, {day}' : 'last balance {day}', { day: dayLabel(r.asOf) }) + (r.pending ? ', ' + L('{amount} loan transfer not on a statement yet', { amount: sgn(r.pending) }) : '') : L('tap to enter, or import a statement');
   if (r.key === 'cash' && r.loanOnly) return L(r.v < 0 ? 'cash lent out; tap to count your wallet' : 'cash from loans; tap to count your wallet');
   if (r.key === 'cash') return r.asOf ? L('counted {day}', { day: dayLabel(r.asOf) }) + (Math.round(r.since) ? ', ' + L('{amount} since', { amount: sgn(r.since) }) : '') : L('tap to count your wallet');
   if (r.key === 'lent' || r.key === 'owe') return L('open loans');
@@ -401,7 +401,7 @@ function openBankForm(acct, r) {
   const now = bankAt(todayISO(), acct), others = Object.keys(Object.fromEntries(state.txs.filter(t => isBankTx(t) && acctOf(t) === acct && t.currency !== BASE).map(t => [t.currency, 1])));
   const sh = sheet.show(`
     <h2>${esc(name)}</h2>
-    <p class="muted small">${now && now.v != null ? L('The app has <b>{amount}</b>', { amount: esc(fmt(now.v)) }) + (now.asOf ? ` (${now.byHand ? L('set by you') : L('from your statement')}, ${esc(dayText(now.asOf))})` : '') + '. ' : ''}${L('If that\'s not right, enter the balance your banking app shows. It counts from that day; transactions you import after it still move it, and a newer statement takes over.')}</p>
+    <p class="muted small">${now && now.v != null ? L('The app has <b>{amount}</b>', { amount: esc(fmt(now.v)) }) + (now.asOf ? ` (${now.byHand ? L('set by you') : now.live ? L('from the bank') : L('from your statement')}, ${esc(dayText(now.asOf))})` : '') + '. ' : ''}${L('If that\'s not right, enter the balance your banking app shows. It counts from that day; transactions you import after it still move it, and a newer statement takes over.')}</p>
     ${amountInput('bAmount', BASE, null)}
     <label class="small">${L('On')}<input type="date" id="bDate" class="field" value="${esc(todayISO())}" max="${esc(todayISO())}"></label>
     ${others.length ? `<p class="hint">${L('This is the forint balance. Money in {list} on this account is added separately.', { list: esc(others.join(', ')) })}</p>` : ''}

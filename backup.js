@@ -33,7 +33,8 @@ function wireBackupCard(root) {
 async function backup() {
   const day = todayISO(), name = `money-backup-${day}.json`;
   // The file knows its own date too, so a restored phone doesn't ask for a backup straight away.
-  const file = new File([JSON.stringify({ ...state, lastBackup: day, backupLater: null })], name, { type: 'application/json' });
+  // The key to the live bank connection never goes into it.
+  const file = new File([JSON.stringify({ ...state, lastBackup: day, backupLater: null, bank: undefined })], name, { type: 'application/json' });
   let shared = false;
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title: 'Money Tracker backup' }); shared = true; }
