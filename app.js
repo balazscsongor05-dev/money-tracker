@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.34';
+const APP_VERSION = '1.35';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -149,7 +149,7 @@ function catOf(t) {
   if (t.loan) return LOAN_CAT; // lent / borrowed / repaid: not spending or income
   if (t.cat && kindOf(t.cat)) return t.cat;
   if (t.acct === 'savings') return kindOf(R('Interest')) ? R('Interest') : 'Other income'; // interest paid into a vault
-  if (t.type === 'EXCHANGE' && kindOf(IGN)) return IGN;
+  if ((t.type === 'EXCHANGE' || t.pair) && kindOf(IGN)) return IGN; // pair: K&H <-> Revolut, seen on both sides
   // Money moving between your own accounts (top-ups, transfers in your own name). If your income arrives at your
   // other bank and you move it here, money in from there is your income (and money sent back takes it off).
   // Once K&H statements cover a day, your income is counted where it arrives (at K&H) and moving it is just moving.
@@ -620,7 +620,7 @@ function deltaHtml(cur, prev, upIsGood, prevLabel, asPoints) {
 // Asked once, when there are top-ups or transfers from your own name: is that where your income comes from?
 const ownMoves = () => state.txs.filter(t => !t.manual && !t.excluded && t.acct !== 'kh' && t.acct !== 'savings' && (t.type === 'TOPUP' || t.own || ownName(t.desc)));
 function viaQuestionHtml() {
-  if (state.incomeVia != null) return '';
+  if (state.incomeVia != null || bankOn('kh')) return ''; // with K&H live, income counts where it arrives
   const n = ownMoves().filter(t => t.amount > 0).length;
   if (!n) return '';
   return `<section class="card ask"><h2>${L('Where does your income arrive?')}</h2>
@@ -658,6 +658,7 @@ function renderOverview(view) {
   const topIn = s.counted.filter(({ t, v }) => !t.loan && kindOf(catOf(t)) === 'income' && v > 0).sort((a, b) => b.v - a.v).slice(0, 5);
   const ovRow = ({ t, v }) => `<li>${catIcon(catOf(t))}<div><div class="desc">${esc(t.desc)}</div><div class="meta"><span>${t.spread ? L('share of {amount} paid {day}', { amount: esc(fmt(-hufOf(t))), day: esc(dayText(t.date)) }) : esc(dayLabel(t.date))} · ${esc(catLabel(catOf(t)))}${t.currency !== BASE && !t.spread ? ` · ${esc(fmt(Math.abs(t.amount), t.currency))}` : ''}</span>${t.spread ? spreadBtn(t) : delBtn(t)}</div></div><span class="amt ${v > 0 ? 'pos' : ''}">${v > 0 ? '+' : ''}${esc(fmt(Math.abs(v)))}</span></li>`;
 
+  const live = ui.month === curM ? bankTotalNow() : null; // this month, with a live bank: what you have comes first
   view.innerHTML = `
     ${ovSwitch()}
     ${reportButtonsHtml(ui.month, ui.month.slice(0, 4))}
@@ -666,10 +667,11 @@ function renderOverview(view) {
     ${bankCardHtml()}
     ${comingUpHtml()}
     <section class="card hero">
-      <p class="hero-label">${L(s.net >= 0 ? 'Kept in {month}' : 'Overspent in {month}', { month: esc(monthLabel(ui.month)) })}</p>
-      <p class="hero-big">${esc(fmt(Math.abs(s.net)))}</p>
+      <p class="hero-label">${live != null ? L('In your banks now') : L(s.net >= 0 ? 'Kept in {month}' : 'Overspent in {month}', { month: esc(monthLabel(ui.month)) })}</p>
+      <p class="hero-big">${esc(fmt(live != null ? live : Math.abs(s.net)))}</p>
       ${s.inc > 0 ? `<div class="hero-bar"><i style="width:${Math.min(100, Math.round(s.sp / s.inc * 100))}%"></i></div>` : ''}
       <div class="hero-row"><span>${L('Spent {amount}', { amount: esc(fmt(s.sp)) })}</span><span>${L('Income {amount}', { amount: esc(fmt(s.inc)) })}</span></div>
+      ${live != null ? `<button class="herolink" data-bank="path">${L('Income minus spending this month: {amount}. Where did it go?', { amount: esc(fmt(s.net)) })}</button>` : ''}
     </section>
     <p class="summary">${sum}</p>
     <div class="tiles">
@@ -1500,6 +1502,7 @@ let resizeT; addEventListener('resize', () => { clearTimeout(resizeT); resizeT =
   render();
   ensureRates();
   refreshPrices();
+  if (banksOn().length > 1) { pairOwnMoves(); render(); }
   startBank();
   addEventListener('online', () => { fxFailed.clear(); ensureRates(); refreshPrices(); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshPrices(); });
