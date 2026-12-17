@@ -921,4 +921,12 @@ L10N_DATA = {
 "“{name}” counts in full in {month} again.": ["„{name}” újra teljes összegben számít ({month}).", "„{name}“ zählt wieder voll im {month}."],
 "“{name}” is used by the app. Pick another name.": ["A „{name}” nevet az app használja. Válassz másikat.", "„{name}“ wird von der App verwendet. Wähle einen anderen Namen."],
 "−{amount} since {when}. Your piggy misses those coins.": ["−{amount} {when} óta. A malacod hiányolja azokat az érméket.", "−{amount} seit {when}. Dein Schwein vermisst diese Münzen."],
+"Backup made.": ["Kész a mentés.", "Sicherung erstellt."],
+"I'll ask again in a week. You can back up any time in Settings.": ["Egy hét múlva újra szólok. A Beállításokban bármikor készíthetsz mentést.", "Ich frage in einer Woche wieder. In den Einstellungen kannst du jederzeit sichern."],
+"Last backup: today.": ["Utolsó mentés: ma.", "Letzte Sicherung: heute."],
+"Last backup: {n} day ago.": ["Utolsó mentés: {n} napja.", "Letzte Sicherung: vor {n} Tag."],
+"Last backup: {n} days ago.": ["Utolsó mentés: {n} napja.", "Letzte Sicherung: vor {n} Tagen."],
+"No backup recorded yet.": ["Még nincs feljegyzett mentés.", "Noch keine Sicherung vermerkt."],
+"Time for a backup": ["Ideje menteni", "Zeit für eine Sicherung"],
+"Your data is only on this phone. Save a copy to iCloud Drive so you can get it back if the phone is lost or replaced.": ["Az adataid csak ezen a telefonon vannak. Ments egy másolatot az iCloud Drive-ra, hogy visszakapd őket, ha a telefon elveszik vagy lecseréled.", "Deine Daten sind nur auf diesem Handy. Sichere eine Kopie in iCloud Drive, damit du sie zurückbekommst, wenn das Handy verloren geht oder ersetzt wird."],
 };

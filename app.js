@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.29';
+const APP_VERSION = '1.30';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -657,6 +657,7 @@ function renderOverview(view) {
     ${ovSwitch()}
     ${reportButtonsHtml(ui.month, ui.month.slice(0, 4))}
     ${viaQuestionHtml()}
+    ${backupCardHtml()}
     ${comingUpHtml()}
     <section class="card hero">
       <p class="hero-label">${L(s.net >= 0 ? 'Kept in {month}' : 'Overspent in {month}', { month: esc(monthLabel(ui.month)) })}</p>
@@ -692,6 +693,7 @@ function renderOverview(view) {
   categoryChart($('#catChart'), s);
   wireOvSwitch(view);
   wireReportButtons(view);
+  wireBackupCard(view);
   view.querySelectorAll('[data-via]').forEach(b => b.onclick = () => setIncomeVia(b.dataset.via === 'yes'));
   wireLoanRows(view);
   wireDeleteButtons(view);
@@ -1106,6 +1108,7 @@ function renderSettings(view) {
     <section class="card">
       <h2>${L('Your data')}</h2>
       <p class="muted small">${state.receipts.length ? L('{n} transactions and {r} receipts, stored only on this phone.', { n: state.txs.length, r: state.receipts.length }) : L('{n} transactions, stored only on this phone.', { n: state.txs.length })} ${L('Back up now and then (for example to iCloud Drive) so you don\'t lose them if you lose or replace your phone.')}</p>
+      <p class="small"><b>${backupAgeText()}</b></p>
       <div class="stack">
         <div class="row2"><button id="backupBtn">${L('Back up')}</button><button id="restoreBtn">${L('Restore')}</button></div>
         <button data-action="demo">${L('Load demo data')}</button>
@@ -1416,23 +1419,13 @@ function reviewReceipt(p, of, pic) {
 }
 
 /* ---------- Backup ---------- */
-async function backup() {
-  const name = `money-backup-${new Date().toISOString().slice(0, 10)}.json`;
-  const file = new File([JSON.stringify(state)], name, { type: 'application/json' });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: 'Money Tracker backup' }); return; }
-    catch (e) { if (e.name === 'AbortError') return; }
-  }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(file); a.download = name; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}
 $('#restoreFile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   try {
     const s = JSON.parse(await f.text());
     if (!Array.isArray(s.txs)) throw new Error();
     if (!confirm(L('Replace everything in the app with this backup ({n} transactions)?', { n: s.txs.length }))) return;
+    if (!s.lastBackup) s.lastBackup = (f.name.match(/\d{4}-\d{2}-\d{2}/) || [null])[0]; // backups made before 1.30: the day is in the file name
     state = migrate(s); fxDates = {}; linkReceipts(); ui.month = null; save(); render(); ensureRates(); toast(L('Restored {n} transactions.', { n: s.txs.length }));
   } catch (err) { toast(L('That file is not a Money Tracker backup.'), true); }
 };
@@ -1441,6 +1434,7 @@ $('#file').onchange = e => { const files = [...e.target.files]; e.target.value =
 
 /* ---------- Demo data (made up, in Revolut's CSV format) ---------- */
 function loadDemo() {
+  if (!state.txs.length) state.backupLater = shiftDay(todayISO(), BACKUP_SNOOZE); // no backup reminder while just trying it out
   let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const pick = a => a[Math.floor(rnd() * a.length)], amt = (a, b) => String(Math.round(a + rnd() * (b - a)));
   const lines = ['Type,Product,Started Date,Completed Date,Description,Amount,Fee,Currency,State,Balance'];
