@@ -246,7 +246,7 @@ function bankCardHtml() { // Overview
 const BAL_TEXT = () => ({ ITAV: L('Available now'), CLAV: L('Available at the last closing'), XPCD: L('With payments under way'), ITBD: L('Booked so far'), CLBD: L('Booked at the last closing'), OPBD: L('At the start of the day'), OPAV: L('At the start of the day'), PRCD: L('At the previous closing') });
 function openBalancePick(bank) {
   const link = linkOf(bank), T = BAL_TEXT(), many = link.bals.length > 1, seen = new Map();
-  for (const a of link.bals) for (const b of a.balances) { const k = balKey(b); if (!seen.has(k)) seen.set(k, b); }
+  for (const a of link.bals) for (const b of a.balances) { const k = balKey(b); if (!seen.has(k) || String(b.date || '') > String(seen.get(k).date || '')) seen.set(k, b); }
   const figures = k => link.bals.map(a => { const v = bankBalance(a.balances.filter(b => balKey(b) === k)); return v == null ? null : fmt(v, a.cur); }).filter(Boolean).join(' + ');
   const meta = b => [b.name && b.name !== T[b.type] ? b.name : '', b.date ? dayText(b.date) : ''].filter(Boolean).join(' · ');
   const other = (link.other || []).flatMap(a => { const v = bankBalance(a.balances); return v == null ? [] : [`<li><div><div class="desc">${a.type === 'SVGS' ? L('Savings account') : a.type === 'LOAN' ? L('Loan account') : L('Card account')}</div></div><span class="amt">${esc(fmt(v, a.cur))}</span></li>`]; });
