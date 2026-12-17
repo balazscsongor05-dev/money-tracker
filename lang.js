@@ -1019,4 +1019,6 @@ L10N_DATA = {
 "Counted as income": ["Bevételként számolva", "Als Einnahme gezählt"],
 "Something here that isn't income, like your own money moving? Change its category in Transactions.": ["Van itt valami, ami nem bevétel, például a saját pénzed mozgatása? Módosítsd a kategóriáját a Tranzakcióknál.", "Ist hier etwas keine Einnahme, etwa dein eigenes Geld? Ändere die Kategorie unter Buchungen."],
 "Moved, not counted": ["Mozgatva, nem számít bele", "Umgebucht, nicht gezählt"],
+"Your transactions arrived, but the bank sent no balance. The app works it out from the last balance it knows. If it's off, enter today's.": ["A tranzakcióid megérkeztek, de a bank nem küldött egyenleget. Az app a legutóbbi ismert egyenlegből számolja ki. Ha nem egyezik, írd be a mait.", "Deine Buchungen sind da, aber die Bank hat keinen Kontostand gesendet. Die App rechnet ihn aus dem letzten bekannten aus. Wenn er nicht stimmt, gib den heutigen ein."],
+"Enter the balance": ["Egyenleg megadása", "Kontostand eingeben"],
 };

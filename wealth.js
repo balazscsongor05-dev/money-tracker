@@ -43,7 +43,7 @@ const isBankTx = t => !t.manual && t.acct !== 'savings';
 const hasAcct = a => state.txs.some(t => isBankTx(t) && acctOf(t) === a) || state.bankSnaps.some(s => (s.acct || 'revolut') === a);
 function bankAt(d, acct = 'revolut') {
   const byCur = {};
-  state.txs.forEach((t0, i) => { if (isBankTx(t0) && acctOf(t0) === acct) { const t = t0.bdate ? { ...t0, date: t0.bdate } : t0; (byCur[t.currency] || (byCur[t.currency] = [])).push({ t, i }); } });
+  state.txs.forEach((t0, i) => { if (isBankTx(t0) && acctOf(t0) === acct) { const t = t0.bdate ? { ...t0, date: t0.bdate, day: t0.date } : t0; (byCur[t.currency] || (byCur[t.currency] = [])).push({ t, i }); } });
   const snaps = (state.bankSnaps || []).filter(s => (s.acct || 'revolut') === acct);
   for (const s of snaps) (byCur[s.cur] || (byCur[s.cur] = []));
   let total = 0, asOf = null, known = false, missing = false, byHand = false, live = false, baseFrom = null;
@@ -64,7 +64,9 @@ function bankAt(d, acct = 'revolut') {
     else if (best) { v = best.t.bal; from = best.t.date; fromIdx = best.i; }
     else { if (list.some(({ t }) => t.date <= d)) missing = true; continue; }
     // Transactions after that without a balance (older imports) still move it.
-    for (const { t, i } of list) if (t.bal == null && t.date <= d && (t.date > from || (t.date === from && i > fromIdx && fromIdx >= 0))) v += t.amount;
+    // (A balance you entered already has payments of its day and before in it, also ones the bank books later.)
+    const hand = fromIdx < 0 && snap && snap.src === 'manual';
+    for (const { t, i } of list) if (t.bal == null && t.date <= d && !(hand && (t.day || t.date) <= from) && (t.date > from || (t.date === from && i > fromIdx && fromIdx >= 0))) v += t.amount;
     if (cur === BASE) baseFrom = from;
     const h = toHuf(v, cur, d);
     if (h == null) { missing = true; continue; }
@@ -79,9 +81,14 @@ function bankAt(d, acct = 'revolut') {
   const only = pendingBankAt(d, '', acct);
   return only ? { v: only, pendingOnly: true, missing } : (missing ? { v: null, missing } : null);
 }
+// The loan's real transfer is already among the transactions (not linked to it yet): it has moved the balance itself.
+function loanTransferIn(l) {
+  const want = isLent(l) ? -l.amount : l.amount;
+  return state.txs.some(t => isBankTx(t) && !t.loan && acctOf(t) === loanAcct(l) && !(l.dismissed || []).includes(t.id) && hufOf(t) === want && Math.abs(dayNum(t.date) - dayNum(l.date)) <= 7);
+}
 function pendingBankAt(d, after, acct) {
   let v = 0;
-  for (const l of state.loans) if (l.via === 'bank' && !l.txId && loanAcct(l) === acct && l.date > after && l.date <= d) v += isLent(l) ? -l.amount : l.amount;
+  for (const l of state.loans) if (l.via === 'bank' && !l.txId && loanAcct(l) === acct && l.date > after && l.date <= d && !loanTransferIn(l)) v += isLent(l) ? -l.amount : l.amount;
   return v;
 }
 

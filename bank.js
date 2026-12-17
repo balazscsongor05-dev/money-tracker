@@ -58,6 +58,7 @@ function bankTx(x, cur, bank = 'revolut') {
   if (bank === 'revolut') t.type = typeFromText(t.type, name, info);
   if (bank === 'kh') khDetails(t, x, name, info);
   if (status !== 'BOOK') t.pending = true;
+  else if (bank === 'kh' && isFinite(bankNum(x.bal))) t.bal = round2(bankNum(x.bal));
   if (x.ref) t.id = (bank === 'kh' ? 'ebkh|' : 'eb|') + x.ref;
   return t;
 }
@@ -79,11 +80,13 @@ function khDetails(t, x, name, info) {
 // The balance to show. Banks send several for one account (booked, available, last closing…). Unless you picked one
 // (Overview → "Doesn't match?"): what you can spend, with card payments under way already taken off. The newest of its kind.
 const BAL_ORDER = ['ITAV', 'CLAV', 'XPCD', 'ITBD', 'CLBD'];
+// "1234.5", and also "1 234,50"
+const bankNum = a => { if (a == null) return NaN; const s = String(a).replace(/[\s\u00a0\u202f]/g, ''); return s === '' ? NaN : Number(/,\d{1,2}$/.test(s) ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '')); };
 const balKey = b => b.type + '|' + (b.name || '');
 function bankBalance(list, pick) {
   const rank = b => (balKey(b) === pick ? -1 : (BAL_ORDER.indexOf(b.type) + 99) % 99);
-  const b = list.filter(x => x.amount != null && x.amount !== '' && isFinite(Number(x.amount))).sort((a, c) => rank(a) - rank(c) || String(c.date || '').localeCompare(String(a.date || '')))[0];
-  return b ? Number(b.amount) : null;
+  const b = list.filter(x => isFinite(bankNum(x.amount))).sort((a, c) => rank(a) - rank(c) || String(c.date || '').localeCompare(String(a.date || '')))[0];
+  return b ? bankNum(b.amount) : null;
 }
 // Puts the balances the bank sent last (link.bals) on the balance sheet. Returns the currencies without one.
 function setLiveBalances(bank, day, failed = new Set()) {
@@ -114,7 +117,7 @@ function applyBankData(data, bank = 'revolut', from = todayISO(), today = todayI
     days = (a, b) => Math.min(Math.abs(dayNum(a.date) - dayNum(b.date)), a.bdate && b.bdate ? Math.abs(dayNum(a.bdate) - dayNum(b.bdate)) : Infinity);
   const settle = (p, t) => {
     if (p.src === 'eb' && t.type && p.type !== 'PAYROLL') p.type = t.type; // the same payment, now with its final details; category, loan, receipt… stay
-    if (p.src === 'eb' && p.pending) { p.amount = t.amount; p.date = t.date; if (t.type) p.type = t.type; if (t.bdate) p.bdate = t.bdate; if (t.own) p.own = true; if (!t.pending) { p.desc = t.desc; delete p.pending; } }
+    if (p.src === 'eb' && p.pending) { p.amount = t.amount; p.date = t.date; if (t.type) p.type = t.type; if (t.bdate) p.bdate = t.bdate; if (t.bal != null) p.bal = t.bal; if (t.own) p.own = true; if (!t.pending) { p.desc = t.desc; delete p.pending; } }
   };
   for (const t of incoming) { const p = ids.get(t.id); if (p) { here.add(p); settle(p, t); } else rest.push(t); }
   for (const t of rest) {
@@ -135,7 +138,7 @@ function applyBankData(data, bank = 'revolut', from = todayISO(), today = todayI
     return false;
   });
   link.bals = ok.map(a => ({ cur: a.cur, balances: a.balances || [] })); link.other = data.other || [];
-  setLiveBalances(bank, today, failed).forEach(c => failed.add(c));
+  const noBal = setLiveBalances(bank, today, failed).size > failed.size;
   // Days K&H is followed live: income counts where it arrives (at K&H), moving it to Revolut doesn't (as with its statements).
   // Where nothing older covers it, only from the first day the bank sent something for.
   if (bank === 'kh' && !failed.size) {
@@ -144,7 +147,7 @@ function applyBankData(data, bank = 'revolut', from = todayISO(), today = todayI
     if (p) { p.to = today; if (start < p.from) p.from = start; } else state.khPeriods.push({ from: start, to: today, live: true });
   }
   state.txs.sort((a, b) => a.date.localeCompare(b.date));
-  Object.assign(link, { on: true, v: 2, until: data.until || null, at: Date.now(), last: today, problem: failed.size ? 'part' : null });
+  Object.assign(link, { on: true, v: 2, until: data.until || null, at: Date.now(), last: today, problem: failed.size ? 'part' : noBal ? 'nobal' : null });
   pairOwnMoves();
   linkReceipts();
   return added;
@@ -199,7 +202,7 @@ async function refreshBank(force) {
   paintBankStatus();
   try { return await bankBusy; } finally { bankBusy = null; paintBankStatus(); }
 }
-const bankProblemText = b => `<b>${esc(bankName(b))}:</b> ` + ({ expired: L('The connection has ended. Connect again to keep it up to date.'), limit: L('The bank allows no more checks for now. It should work again later.'), part: L('One of your accounts couldn\'t be read this time.') }[linkOf(b).problem] || L('Couldn\'t reach the bank. The numbers are from the last update.'));
+const bankProblemText = b => `<b>${esc(bankName(b))}:</b> ` + ({ expired: L('The connection has ended. Connect again to keep it up to date.'), limit: L('The bank allows no more checks for now. It should work again later.'), part: L('One of your accounts couldn\'t be read this time.'), nobal: L('Your transactions arrived, but the bank sent no balance. The app works it out from the last balance it knows. If it\'s off, enter today\'s.') }[linkOf(b).problem] || L('Couldn\'t reach the bank. The numbers are from the last update.'));
 function bankStatusText(b) {
   if (bankBusy) return L('Updating…');
   const at = (linkOf(b) || {}).at; if (!at) return '';
@@ -316,7 +319,7 @@ function bankCardHtml() { // Overview
   const rows = on.map((b, i) => `<div class="bankrow"><div><div class="label">${L('{bank} balance', { bank: esc(bankName(b)) })}</div><div class="bankbal">${val[b] != null ? esc(fmt(val[b])) : '–'}</div><small class="muted" data-bankstatus="${b}">${esc(bankStatusText(b))}</small>${heldText(b)}${linkOf(b).bals ? ` <button class="linkbtn bankfix" data-bank="balance" data-which="${b}">${L('Doesn\'t match?')}</button>` : ''}</div>${i ? '' : `<button data-bank="refresh" aria-label="${esc(L('Update now'))}" ${bankBusy ? 'disabled' : ''}>↻</button>`}</div>`).join('');
   const notes = on.map(b => {
     const l = linkOf(b), left = l.until ? daysUntil(l.until.slice(0, 10)) : null, soon = left != null && left <= 10 && l.problem !== 'expired';
-    return (l.problem ? `<p class="small bankwarn">${bankProblemText(b)}</p>` : soon ? `<p class="small bankwarn"><b>${esc(bankName(b))}:</b> ${Ln(Math.max(0, left), 'The connection ends in {n} day.', 'The connection ends in {n} days.')}</p>` : '')
+    return (l.problem ? `<p class="small bankwarn">${bankProblemText(b)}</p>${l.problem === 'nobal' ? `<button style="width:100%" data-bank="enter" data-which="${b}">${L('Enter the balance')}</button>` : ''}` : soon ? `<p class="small bankwarn"><b>${esc(bankName(b))}:</b> ${Ln(Math.max(0, left), 'The connection ends in {n} day.', 'The connection ends in {n} days.')}</p>` : '')
       + ((l.problem === 'expired' || soon) && !bankWaiting(b) ? `<button class="primary" style="width:100%" data-bank="connect" data-which="${b}">${L('Connect {bank} again', { bank: esc(bankName(b)) })}</button>` : '');
   }).join('');
   const sum = on.length > 1 && on.every(b => val[b] != null) && ui.month !== today.slice(0, 7) ? `<p class="banksum"><span>${L('Together')}</span><b>${esc(fmt(on.reduce((a, b) => a + val[b], 0)))}</b></p>` : '';
@@ -335,7 +338,7 @@ function openBalancePick(bank) {
   sheet.show(`
     <h2>${L('{bank} balance', { bank: esc(bankName(bank)) })}</h2>
     <p class="small">${L('The app shows <b>{amount}</b>. Your bank sends these figures. Tap the one that\'s the same as in your bank\'s app, and the app uses that kind from now on.', { amount: now && now.v != null ? esc(fmt(now.v)) : '–' })}</p>
-    <div class="stack">${[...seen].map(([k, b]) => `<button class="balpick" data-pick="${esc(k)}"><span>${esc(T[b.type] || b.name || b.type)}<small class="muted">${esc(meta(b))}</small></span><b>${esc(figures(k))}</b></button>`).join('')}</div>
+    <div class="stack">${[...seen].map(([k, b]) => `<button class="balpick" data-pick="${esc(k)}"><span>${esc(T[b.type] || b.name || b.type)}<small class="muted">${esc(meta(b))}</small></span><b>${esc(figures(k) || (b.amount == null ? '–' : b.amount))}</b></button>`).join('')}</div>
     ${many ? `<p class="hint">${L('{n} accounts are added together.', { n: link.bals.length })}</p>` : ''}
     ${other.length ? `<h3 class="small cathead">${L('Not counted in this balance')}</h3><ul class="list">${other.join('')}</ul>` : ''}
     <p class="hint">${L('None of them? Then the missing money may be on an account that isn\'t connected. Each account has to be linked in the Enable Banking Control Panel and ticked when you approve at the bank.')}</p>
@@ -352,7 +355,7 @@ function bankSettingsHtml() {
       : `<button class="primary" style="width:100%" data-bank="connect" data-which="${b}">${L('Connect {bank}', { bank: esc(bankName(b)) })}</button>`}`).join('')}</section>`;
 }
 function wireBank(root) {
-  root.querySelectorAll('[data-bank]').forEach(b => b.onclick = () => (b.dataset.bank === 'connect' ? openBankConnect(b.dataset.which) : b.dataset.bank === 'path' ? openMonthPath() : b.dataset.bank === 'balance' ? openBalancePick(b.dataset.which) : b.dataset.bank === 'off' ? disconnectBank(b.dataset.which) : refreshBank(true)));
+  root.querySelectorAll('[data-bank]').forEach(b => b.onclick = () => (b.dataset.bank === 'connect' ? openBankConnect(b.dataset.which) : b.dataset.bank === 'enter' ? openBankForm(BANK_INFO[b.dataset.which].acct || 'revolut') : b.dataset.bank === 'path' ? openMonthPath() : b.dataset.bank === 'balance' ? openBalancePick(b.dataset.which) : b.dataset.bank === 'off' ? disconnectBank(b.dataset.which) : refreshBank(true)));
 }
 function startBank() {
   refreshBank();
