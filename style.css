@@ -415,3 +415,6 @@ details.deleted summary { color: var(--muted); font-size: .9rem; cursor: pointer
 .bankbal { font-size: 1.6rem; font-weight: 750; letter-spacing: -.02em; }
 .bankwarn { margin: .7rem 0; }
 .bankopen { background: var(--brand); color: #fff; border-color: var(--brand); font-weight: 650; }
+.bankrow + .bankrow { margin-top: .8rem; padding-top: .8rem; border-top: 1px solid var(--border); }
+.banksum { display: flex; justify-content: space-between; margin: .8rem 0 0; padding-top: .8rem; border-top: 1px solid var(--border); }
+.bankmore { width: 100%; margin-top: .8rem; }

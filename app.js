@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.31';
+const APP_VERSION = '1.32';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -108,6 +108,7 @@ function migrate(s) {
     for (const c of s.categories) if (!c.role && DEFAULT_CATEGORIES.some(d => d.name === c.name)) c.role = c.name;
   }
   if (!s.budgets || typeof s.budgets !== 'object' || Array.isArray(s.budgets)) s.budgets = {};
+  migrateBank(s);
   s.version = 7;
   return s;
 }
@@ -342,6 +343,10 @@ function khTransactions(res, stats, seen) {
     if (!t.own) delete t.own;
     t.id = ['kh', t.bdate, t.ref || t.desc, t.amount].join('|');
     if (seen.has(t.id)) { stats.dup++; continue; }
+    // Already here from the live K&H connection: keep that one, with the statement's balance.
+    const dd = (a, b) => (a && b ? Math.abs(dayNum(a) - dayNum(b)) : Infinity), far = x => Math.min(dd(x.date, t.date), dd(x.bdate, t.bdate));
+    const live = state.txs.filter(x => x.acct === 'kh' && x.src === 'eb' && !stats.used.has(x) && x.currency === t.currency && Math.abs(x.amount - t.amount) < 0.005 && far(x) <= 3).sort((a, b) => far(a) - far(b))[0];
+    if (live) { stats.used.add(live); stats.dup++; fillBalance(live, t); live.bdate = t.bdate; if (t.type) live.type = t.type; if (t.own) live.own = true; if (t.cardCur) live.cardCur = t.cardCur; delete live.pending; continue; }
     seen.add(t.id); out.push(t); stats.added++;
   }
   return out;
@@ -1152,7 +1157,7 @@ function renderSettings(view) {
   $('#clearBtn').onclick = () => {
     if (!state.txs.length && !state.receipts.length) return toast(L('There are no transactions to delete.'));
     if (!confirm(L('Delete all {n} transactions, {r} receipts and {l} loans, and your balance sheet values, from this phone? Your category rules are kept.', { n: state.txs.length, r: state.receipts.length, l: state.loans.length }))) return;
-    state.txs = []; state.receipts = []; state.loans = []; state.savings = []; state.wallet = []; state.items = []; state.bankSnaps = []; state.owner = null; state.khPeriods = []; if (state.bank) Object.assign(state.bank, { since: todayISO(), last: null }); ui.month = null; ui.catFilter = null; save(); render(); toast(L('All transactions deleted.'));
+    state.txs = []; state.receipts = []; state.loans = []; state.savings = []; state.wallet = []; state.items = []; state.bankSnaps = []; state.owner = null; state.khPeriods = []; if (state.bank) { state.bank.since = todayISO(); Object.values(state.bank.links).forEach(l => { l.last = null; }); } ui.month = null; ui.catFilter = null; save(); render(); toast(L('All transactions deleted.'));
   };
   $('#ruleForm').onsubmit = e => {
     e.preventDefault();
@@ -1431,7 +1436,7 @@ $('#restoreFile').onchange = async e => {
     if (!confirm(L('Replace everything in the app with this backup ({n} transactions)?', { n: s.txs.length }))) return;
     if (!s.lastBackup) s.lastBackup = (f.name.match(/\d{4}-\d{2}-\d{2}/) || [null])[0]; // backups made before 1.30: the day is in the file name
     const bank = state.bank; delete s.bank; // the bank connection belongs to this phone, not to the backup
-    state = migrate(s); if (bank) state.bank = { ...bank, last: null }; fxDates = {}; linkReceipts(); ui.month = null; save(); render(); ensureRates(); toast(L('Restored {n} transactions.', { n: s.txs.length }));
+    state = migrate(s); if (bank) { state.bank = bank; Object.values(bank.links).forEach(l => { l.last = null; }); } fxDates = {}; linkReceipts(); ui.month = null; save(); render(); ensureRates(); toast(L('Restored {n} transactions.', { n: s.txs.length }));
   } catch (err) { toast(L('That file is not a Money Tracker backup.'), true); }
 };
 $('#receiptFile').onchange = e => { const files = [...e.target.files]; e.target.value = ''; if (files.length) addReceipts(files); };
