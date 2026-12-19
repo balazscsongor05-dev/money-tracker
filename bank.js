@@ -261,6 +261,7 @@ function bankTotalNow() {
 }
 // The bank takes a payment off the available money before it lists it.
 function heldText(b) {
+  if (b === 'kh') { const r = bankAt(todayISO(), 'kh'); if (r && r.onWay) return `<small class="muted" style="display:block">${L('{amount} top-up to Revolut already taken off (K&H hasn\'t listed it yet)', { amount: esc(fmt(r.onWay)) })}</small>`; }
   const l = linkOf(b); if (!l.bals || l.bals.length !== 1) return '';
   const of = types => bankBalance(l.bals[0].balances.filter(x => types.includes(x.type))), free = of(['ITAV']), booked = of(['ITBD']) ?? of(['CLBD']);
   return free != null && booked != null && booked - free >= 1 ? `<small class="muted" style="display:block">${L('{amount} less than the booked balance (payments under way)', { amount: esc(fmt(booked - free, l.bals[0].cur)) })}</small>` : '';
@@ -316,7 +317,7 @@ function bankCardHtml() { // Overview
   const wait = all.filter(bankWaiting).map(b => `<section class="card"><h2>${esc(bankName(b))}</h2><p class="small">${L('Waiting for your approval at the bank. Your transactions load here when it\'s done.')}</p><button data-bank="connect" data-which="${b}">${L('Start again')}</button></section>`).join('');
   if (!on.length) return wait || `<section class="card ask"><h2>${L('See your money live')}</h2><p class="small">${L('Connect your bank and your balance, income and spending update every time you open the app.')}</p><div class="stack">${all.map(b => `<button class="primary" data-bank="connect" data-which="${b}">${L('Connect {bank}', { bank: esc(bankName(b)) })}</button>`).join('')}</div></section>`;
   const val = {}; on.forEach(b => { const r = bankAt(today, BANK_INFO[b].acct || 'revolut'); val[b] = r && r.v != null ? r.v : null; });
-  const rows = on.map((b, i) => `<div class="bankrow"><div><div class="label">${L('{bank} balance', { bank: esc(bankName(b)) })}</div><div class="bankbal">${val[b] != null ? esc(fmt(val[b])) : '–'}</div><small class="muted" data-bankstatus="${b}">${esc(bankStatusText(b))}</small>${heldText(b)}${linkOf(b).bals ? ` <button class="linkbtn bankfix" data-bank="balance" data-which="${b}">${L('Doesn\'t match?')}</button>` : ''}</div>${i ? '' : `<button data-bank="refresh" aria-label="${esc(L('Update now'))}" ${bankBusy ? 'disabled' : ''}>↻</button>`}</div>`).join('');
+  const rows = on.map((b, i) => `<div class="bankrow"><div><div class="label">${L('{bank} balance', { bank: esc(bankName(b)) })}</div><div class="bankbal">${val[b] != null ? esc(fmt(val[b])) : '–'}</div><small class="muted" data-bankstatus="${b}">${esc(bankStatusText(b))}</small>${heldText(b)}${linkOf(b).bals || b === 'kh' ? ` <button class="linkbtn bankfix" data-bank="balance" data-which="${b}">${L('Doesn\'t match?')}</button>` : ''}</div>${i ? '' : `<button data-bank="refresh" aria-label="${esc(L('Update now'))}" ${bankBusy ? 'disabled' : ''}>↻</button>`}</div>`).join('');
   const notes = on.map(b => {
     const l = linkOf(b), left = l.until ? daysUntil(l.until.slice(0, 10)) : null, soon = left != null && left <= 10 && l.problem !== 'expired';
     return (l.problem ? `<p class="small bankwarn">${bankProblemText(b)}</p>${l.problem === 'nobal' ? `<button style="width:100%" data-bank="enter" data-which="${b}">${L('Enter the balance')}</button>` : ''}` : soon ? `<p class="small bankwarn"><b>${esc(bankName(b))}:</b> ${Ln(Math.max(0, left), 'The connection ends in {n} day.', 'The connection ends in {n} days.')}</p>` : '')
@@ -329,12 +330,15 @@ function bankCardHtml() { // Overview
 // Every figure the bank sent: tap the one that's the same as in the bank's own app.
 const BAL_TEXT = () => ({ ITAV: L('Available now'), CLAV: L('Available at the last closing'), XPCD: L('With payments under way'), ITBD: L('Booked so far'), CLBD: L('Booked at the last closing'), OPBD: L('At the start of the day'), OPAV: L('At the start of the day'), PRCD: L('At the previous closing') });
 function openBalancePick(bank) {
-  const link = linkOf(bank), T = BAL_TEXT(), many = link.bals.length > 1, seen = new Map();
+  const link = linkOf(bank), T = BAL_TEXT(), seen = new Map();
+  if (!link.bals) link.bals = [];
+  const many = link.bals.length > 1;
   for (const a of link.bals) for (const b of a.balances) { const k = balKey(b); if (!seen.has(k) || String(b.date || '') > String(seen.get(k).date || '')) seen.set(k, b); }
   const figures = k => link.bals.map(a => { const v = bankBalance(a.balances.filter(b => balKey(b) === k)); return v == null ? null : fmt(v, a.cur); }).filter(Boolean).join(' + ');
   const meta = b => [b.name && b.name !== T[b.type] ? b.name : '', b.date ? dayText(b.date) : ''].filter(Boolean).join(' · ');
   const other = (link.other || []).flatMap(a => { const v = bankBalance(a.balances); return v == null ? [] : [`<li><div><div class="desc">${a.type === 'SVGS' ? L('Savings account') : a.type === 'LOAN' ? L('Loan account') : L('Card account')}</div></div><span class="amt">${esc(fmt(v, a.cur))}</span></li>`]; });
   const now = bankAt(todayISO(), BANK_INFO[bank].acct || 'revolut');
+  if (!seen.size) return openBankForm(BANK_INFO[bank].acct || 'revolut');
   sheet.show(`
     <h2>${L('{bank} balance', { bank: esc(bankName(bank)) })}</h2>
     <p class="small">${L('The app shows <b>{amount}</b>. Your bank sends these figures. Tap the one that\'s the same as in your bank\'s app, and the app uses that kind from now on.', { amount: now && now.v != null ? esc(fmt(now.v)) : '–' })}</p>

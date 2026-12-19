@@ -46,7 +46,7 @@ function bankAt(d, acct = 'revolut') {
   state.txs.forEach((t0, i) => { if (isBankTx(t0) && acctOf(t0) === acct) { const t = t0.bdate ? { ...t0, date: t0.bdate, day: t0.date } : t0; (byCur[t.currency] || (byCur[t.currency] = [])).push({ t, i }); } });
   const snaps = (state.bankSnaps || []).filter(s => (s.acct || 'revolut') === acct);
   for (const s of snaps) (byCur[s.cur] || (byCur[s.cur] = []));
-  let total = 0, asOf = null, known = false, missing = false, byHand = false, live = false, baseFrom = null;
+  let total = 0, asOf = null, known = false, missing = false, byHand = false, live = false, baseFrom = null, baseHand = false;
   for (const [cur, list] of Object.entries(byCur)) {
     // Last known balance on or before d. On a day with several transactions, the last one is the one nothing follows.
     const pts = list.filter(({ t }) => t.bal != null && t.date <= d);
@@ -67,7 +67,7 @@ function bankAt(d, acct = 'revolut') {
     // (A balance you entered already has payments of its day and before in it, also ones the bank books later.)
     const hand = fromIdx < 0 && snap && snap.src === 'manual';
     for (const { t, i } of list) if (t.bal == null && t.date <= d && !(hand && (t.day || t.date) <= from) && (t.date > from || (t.date === from && i > fromIdx && fromIdx >= 0))) v += t.amount;
-    if (cur === BASE) baseFrom = from;
+    if (cur === BASE) { baseFrom = from; baseHand = hand; }
     const h = toHuf(v, cur, d);
     if (h == null) { missing = true; continue; }
     if (Math.abs(v) > 0.5 || cur === BASE) { total += h; known = true; if (!asOf || from > asOf) asOf = from; }
@@ -76,7 +76,9 @@ function bankAt(d, acct = 'revolut') {
   // reaches past that day, its balance already has the real transfer in it, so the pending one drops out by itself.
   const pending = baseFrom ? pendingBankAt(d, baseFrom, acct) : 0;
   if (pending) total += pending;
-  if (known) return { v: total, asOf, missing, byHand, live, pending };
+  const onWay = acct === 'kh' && baseFrom ? khOnTheWay(d, baseFrom, baseHand).sum : 0;
+  if (onWay) total -= onWay;
+  if (known) return { v: total, asOf, missing, byHand, live, pending, onWay };
   // No balance known yet for this account: still show loan transfers, so a loan alone can't make you look richer.
   const only = pendingBankAt(d, '', acct);
   return only ? { v: only, pendingOnly: true, missing } : (missing ? { v: null, missing } : null);
@@ -85,6 +87,17 @@ function bankAt(d, acct = 'revolut') {
 function loanTransferIn(l) {
   const want = isLent(l) ? -l.amount : l.amount;
   return state.txs.some(t => isBankTx(t) && !t.loan && acctOf(t) === loanAcct(l) && !(l.dismissed || []).includes(t.id) && hufOf(t) === want && Math.abs(dayNum(t.date) - dayNum(l.date)) <= 7);
+}
+// Revolut top-ups with your K&H card: Revolut has the money at once, and K&H takes it off what you can spend at once
+// too, but it lists the payment (and the bank sends it) only when it's booked, a day or a few later. Until then the
+// top-up is counted as already gone from K&H, so it isn't counted twice. Once the K&H side arrives the two are
+// paired (pairOwnMoves) and it drops out of here. Only while K&H is followed live, and for 10 days at most.
+function khOnTheWay(d, from, hand) {
+  const live = state.khPeriods.filter(p => p.live).map(p => p.from).sort()[0];
+  if (!live || !bankOn('kh')) return { sum: 0, list: [] };
+  const list = state.txs.filter(t => !t.acct && !t.manual && !t.excluded && !t.pair && !t.loan && t.currency === BASE && t.amount > 0 && t.type === 'TOPUP'
+    && t.date >= live && t.date <= d && t.date >= shiftDay(d, -10) && (!hand || t.date > from));
+  return { sum: round2(list.reduce((a, t) => a + t.amount, 0)), list };
 }
 function pendingBankAt(d, after, acct) {
   let v = 0;
@@ -409,6 +422,7 @@ function openBankForm(acct, r) {
   const sh = sheet.show(`
     <h2>${esc(name)}</h2>
     <p class="muted small">${now && now.v != null ? L('The app has <b>{amount}</b>', { amount: esc(fmt(now.v)) }) + (now.asOf ? ` (${now.byHand ? L('set by you') : now.live ? L('from the bank') : L('from your statement')}, ${esc(dayText(now.asOf))})` : '') + '. ' : ''}${L('If that\'s not right, enter the balance your banking app shows. It counts from that day; transactions you import after it still move it, and a newer statement takes over.')}</p>
+    ${acct === 'kh' ? `<p class="small">${L('Use the <b>available</b> balance (“Elérhető egyenleg”) from the K&H app: card payments K&H hasn\'t booked yet are already taken off there, and the app won\'t take them off again when they arrive.')}</p>` : ''}
     ${amountInput('bAmount', BASE, null)}
     <label class="small">${L('On')}<input type="date" id="bDate" class="field" value="${esc(todayISO())}" max="${esc(todayISO())}"></label>
     ${others.length ? `<p class="hint">${L('This is the forint balance. Money in {list} on this account is added separately.', { list: esc(others.join(', ')) })}</p>` : ''}

@@ -1040,4 +1040,6 @@ L10N_DATA = {
 "Not a share": ["Nem rész", "Kein Anteil"],
 "Add or change": ["Hozzáadás vagy módosítás", "Hinzufügen oder ändern"],
 "Counted as money in again.": ["Újra bejövő pénznek számít.", "Zählt wieder als Geldeingang."],
+"{amount} top-up to Revolut already taken off (K&H hasn't listed it yet)": ["{amount} Revolut-feltöltés már levonva (a K&H még nem listázta)", "{amount} Revolut-Aufladung schon abgezogen (K&H hat sie noch nicht gelistet)"],
+"Use the <b>available</b> balance (“Elérhető egyenleg”) from the K&H app: card payments K&H hasn't booked yet are already taken off there, and the app won't take them off again when they arrive.": ["A K&H app <b>elérhető</b> egyenlegét írd be: abból a még nem könyvelt kártyás fizetések már le vannak vonva, és az app nem vonja le őket újra, amikor megérkeznek.", "Nimm den <b>verfügbaren</b> Kontostand („Elérhető egyenleg“) aus der K&H-App: Kartenzahlungen, die K&H noch nicht gebucht hat, sind dort schon abgezogen, und die App zieht sie nicht noch einmal ab, wenn sie ankommen."],
 };
