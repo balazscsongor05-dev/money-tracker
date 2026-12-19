@@ -37,7 +37,7 @@ const typeFromText = (type, ...texts) => (type && type !== 'TRANSFER' ? type : (
 function pairOwnMoves() {
   const ok = t => !t.manual && !t.loan && !t.excluded && !t.pair && t.currency === BASE && t.acct !== 'savings';
   const kh = state.txs.filter(t => ok(t) && t.acct === 'kh'), rev = state.txs.filter(t => ok(t) && !t.acct), used = new Set();
-  const own = t => t.own || t.type === 'TOPUP' || ownName(t.desc) || /^\(no description\)$/.test(t.desc);
+  const own = t => isOwn(t) || t.type === 'TOPUP' || /^\(no description\)$/.test(t.desc);
   for (const k of kh) {
     const gap = r => Math.min(...[k.date, k.bdate].filter(Boolean).map(d => Math.abs(dayNum(d) - dayNum(r.date))));
     const r = rev.filter(r => !used.has(r) && Math.abs(r.amount + k.amount) < 0.005 && gap(r) <= 4 && (own(r) || own(k) || /\brevolut\b/i.test(k.desc) || /\bk ?& ?h\b/i.test(r.desc))).sort((a, b) => gap(a) - gap(b))[0];
@@ -54,7 +54,7 @@ function bankTx(x, cur, bank = 'revolut') {
   // For transfers the note matters too (a vault's name, for example); for card payments the shop is enough.
   const extra = name && info && type !== 'CARD_PAYMENT' && !norm(info).includes(norm(name)) && !norm(name).includes(norm(info));
   const desc = ((name && info && norm(info).includes(norm(name)) && type !== 'CARD_PAYMENT' ? info : name || info) + (extra ? ' · ' + info : '')).replace(/\s+/g, ' ').slice(0, 140) || '(no description)';
-  const t = { date, desc, amount: round2(x.dir === 'DBIT' ? -Math.abs(n) : x.dir === 'CRDT' ? Math.abs(n) : n), currency: (x.cur || cur || BASE).toUpperCase(), type, src: 'eb' };
+  const t = { ...(name ? { who: name } : {}), date, desc, amount: round2(x.dir === 'DBIT' ? -Math.abs(n) : x.dir === 'CRDT' ? Math.abs(n) : n), currency: (x.cur || cur || BASE).toUpperCase(), type, src: 'eb' };
   if (bank === 'revolut') t.type = typeFromText(t.type, name, info);
   if (bank === 'kh') khDetails(t, x, name, info);
   if (status !== 'BOOK') t.pending = true;
@@ -118,6 +118,7 @@ function applyBankData(data, bank = 'revolut', from = todayISO(), today = todayI
   const here = new Set(), added = [], rest = [], 
     days = (a, b) => Math.min(Math.abs(dayNum(a.date) - dayNum(b.date)), a.bdate && b.bdate ? Math.abs(dayNum(a.bdate) - dayNum(b.bdate)) : Infinity);
   const settle = (p, t) => {
+    if (p.src === 'eb' && t.who) p.who = t.who;
     if (p.src === 'eb' && t.type && p.type !== 'PAYROLL') p.type = t.type; // the same payment, now with its final details; category, loan, receipt… stay
     if (p.src === 'eb' && p.pending) { p.amount = t.amount; p.date = t.date; if (t.type) p.type = t.type; if (t.bdate) p.bdate = t.bdate; if (t.bal != null) p.bal = t.bal; if (t.own) p.own = true; if (!t.pending) { p.desc = t.desc; delete p.pending; } }
   };

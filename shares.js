@@ -11,7 +11,7 @@ const sharesOf = e => state.txs.filter(x => x.shareOf === e.id && !x.excluded);
 const sharedBack = e => sharesOf(e).reduce((a, x) => a + (hufOf(x) || 0), 0);
 const yourPart = e => -(hufOf(e) || 0) - sharedBack(e);
 // Money in that could be a friend's share: not your own money moving, not a loan, not salary or interest.
-const canBeShare = t => !t.excluded && !t.loan && (hufOf(t) || 0) > 0 && t.acct !== 'savings' && !NOT_SHARE_TYPES.includes(t.type) && !t.own && !ownName(t.desc);
+const canBeShare = t => !t.excluded && !t.loan && (hufOf(t) || 0) > 0 && t.acct !== 'savings' && !NOT_SHARE_TYPES.includes(t.type) && !isOwn(t);
 // A payment that can be shared: spending, not a loan, still with something left of it.
 const canBeShared = e => !e.excluded && !e.loan && !e.shareOf && (hufOf(e) || 0) < 0 && kindOf(catOf(e)) === 'expense';
 

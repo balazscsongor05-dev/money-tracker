@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.40';
+const APP_VERSION = '1.41';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -144,6 +144,11 @@ function ownName(desc) {
   const d = ' ' + norm(desc).replace(/[^a-z0-9]+/g, ' ') + ' ', parts = norm(state.owner).split(/[^a-z0-9]+/).filter(p => p.length >= 2);
   return parts.filter(p => d.includes(' ' + p + ' ')).length >= Math.min(2, parts.length);
 }
+// Your own money moving: the other side of the payment has your name. Only who it's from or to counts, never the note:
+// a university or an employer writes your name in its note ("ösztöndíj – Balázs …"), and that's income.
+// t.who: the bank's name for the other side (live data); otherwise the description up to the note (" · " or " – ").
+const whoOf = t => t.who || String(t.desc || '').split(/ · | – /)[0];
+const isOwn = t => !!t.own || ownName(whoOf(t));
 const khCovers = d => state.khPeriods.some(p => p.from <= d && d <= p.to);
 function catOf(t) {
   if (t.loan) return LOAN_CAT; // lent / borrowed / repaid: not spending or income
@@ -154,7 +159,7 @@ function catOf(t) {
   // Money moving between your own accounts (top-ups, transfers in your own name). If your income arrives at your
   // other bank and you move it here, money in from there is your income (and money sent back takes it off).
   // Once K&H statements cover a day, your income is counted where it arrives (at K&H) and moving it is just moving.
-  const own = t.own || ownName(t.desc);
+  const own = isOwn(t);
   if ((own || t.type === 'TOPUP') && t.acct !== 'kh' && state.incomeVia && kindOf(VIA) && !khCovers(t.date)) return VIA;
   if (own && kindOf(IGN)) return IGN;
   for (const r of state.rules) if (kwMatch(t.desc, r.kw) && kindOf(r.cat)) return r.cat;
@@ -619,7 +624,7 @@ function deltaHtml(cur, prev, upIsGood, prevLabel, asPoints) {
 }
 
 // Asked once, when there are top-ups or transfers from your own name: is that where your income comes from?
-const ownMoves = () => state.txs.filter(t => !t.manual && !t.excluded && t.acct !== 'kh' && t.acct !== 'savings' && (t.type === 'TOPUP' || t.own || ownName(t.desc)));
+const ownMoves = () => state.txs.filter(t => !t.manual && !t.excluded && t.acct !== 'kh' && t.acct !== 'savings' && (t.type === 'TOPUP' || isOwn(t)));
 function viaQuestionHtml() {
   if (state.incomeVia != null || bankOn('kh')) return ''; // with K&H live, income counts where it arrives
   const n = ownMoves().filter(t => t.amount > 0).length;
