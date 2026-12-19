@@ -1,8 +1,9 @@
 'use strict';
-/* Money Tracker – the piggy on the Wealth tab: mounting it and its sounds. It is drawn by pigscene.js (after the
-   user's pictures); the older piggy-bank drawing (pigSvg) is kept below but no longer shown.
+/* Money Tracker – the piggy bank on the Wealth tab.
    It gets fatter as net worth grows toward the goal (state.goal, HUF) and is at its fattest at the goal.
-   Happy when net worth is up on the end of last month, sad when it is down. Double tap plays its scene in place. */
+   Happy when net worth is up on the end of last month, sad when it is down.
+   Double tap: happy → "Oink oink!" and a dollar rain over the screen for 5 seconds;
+               sad   → it puts a cup down, plays a sad tune on the violin, sheds a tear and gets a penny. */
 
 const PIG_LINE = '#7A2E4F';
 
@@ -110,7 +111,7 @@ function oinkSound() {
     o.connect(f); f.connect(g); g.connect(c.destination); o.start(t); o.stop(t + 0.3);
   });
 }
-function violinSound(withClink = true) {
+function violinSound() {
   const c = pigCtx(); if (!c) return;
   const beat = 0.55, song = [[659.3, 1], [587.3, 0.5], [523.3, 0.5], [493.9, 1], [440, 1.5], [523.3, 0.5], [493.9, 0.5], [440, 0.5], [415.3, 1], [440, 2]];
   let t = c.currentTime + 0.3;
@@ -124,7 +125,6 @@ function violinSound(withClink = true) {
     o.start(t); lfo.start(t); o.stop(t + len + 0.15); lfo.stop(t + len + 0.15);
     t += len;
   }
-  if (!withClink) return;
   const k = c.currentTime + 3.2; // the penny lands in the cup
   for (const hz of [2400, 3600]) {
     const o = c.createOscillator(), g = c.createGain();
@@ -149,17 +149,21 @@ function dollarRain(ms = 5000) {
 /* ---------- The piggy on the page ---------- */
 // el: the box to draw in. f: 0–1 of the goal. mood: 'happy' | 'sad'.
 function mountPiggy(el, f, mood) {
-  let playing = false, last = 0;
-  const happy = mood !== 'sad';
-  const draw = () => { el.innerHTML = pigSceneSvg(f, mood); };
-  const later = (ms, fn) => setTimeout(() => { if (el.isConnected) fn(); }, ms);
+  let act = null, last = 0, timers = [];
+  const draw = () => { el.innerHTML = pigSvg(f, mood, act); };
+  const later = (ms, fn) => timers.push(setTimeout(fn, ms));
   const perform = () => {
-    if (playing) return;
-    playing = true; draw();
-    el.querySelector('svg').classList.add('ps-play');
-    if (happy) { later(1000, oinkSound); engineSound(2.9); later(3300, () => dollarRain(4600)); }
-    else { violinSound(false); [1.6, 3.3, 5].forEach(s => clinkSound(s + 0.75)); }
-    later(happy ? 7800 : 7000, () => { playing = false; el.classList.add('ps-back'); draw(); later(500, () => el.classList.remove('ps-back')); });
+    if (act) return;
+    if (mood !== 'sad') {
+      oinkSound(); act = 'oink'; draw();
+      const bubble = document.createElement('div'); bubble.className = 'oink'; bubble.textContent = L('Oink oink!');
+      el.appendChild(bubble);
+      later(700, () => dollarRain(5000));
+      later(1900, () => { act = null; draw(); });
+    } else {
+      violinSound(); act = 'violin'; draw();
+      later(6400, () => { act = null; draw(); });
+    }
   };
   el.onclick = () => { const now = Date.now(); if (now - last < 400) { last = 0; perform(); } else last = now; };
   el.ondblclick = e => e.preventDefault();
