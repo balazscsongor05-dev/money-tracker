@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.36';
+const APP_VERSION = '1.37';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -147,6 +147,7 @@ function ownName(desc) {
 const khCovers = d => state.khPeriods.some(p => p.from <= d && d <= p.to);
 function catOf(t) {
   if (t.loan) return LOAN_CAT; // lent / borrowed / repaid: not spending or income
+  if (t.shareOf) { const e = shareTarget(t); if (e) return catOf(e); } // a friend's share of a bill you paid: money back, not income
   if (t.cat && kindOf(t.cat)) return t.cat;
   if (t.acct === 'savings') return kindOf(R('Interest')) ? R('Interest') : 'Other income'; // interest paid into a vault
   if ((t.type === 'EXCHANGE' || t.pair) && kindOf(IGN)) return IGN; // pair: K&H <-> Revolut, seen on both sides
@@ -654,7 +655,8 @@ function renderOverview(view) {
   const now = new Date(), curM = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
   if (ui.month === curM) sum += ` <span class="muted">${L('This month isn\'t over yet.')}</span>`;
   if (s.unconv) sum += ` <span class="muted">${Ln(s.unconv, '{n} transaction in other currencies isn\'t counted yet: exchange rates need an internet connection.', '{n} transactions in other currencies aren\'t counted yet: exchange rates need an internet connection.')}</span>`;
-  const top = s.counted.filter(({ t, v }) => !t.loan && kindOf(catOf(t)) === 'expense' && v < 0).sort((a, b) => a.v - b.v).slice(0, 5);
+  // A bill friends paid part of counts with your part only.
+  const top = s.counted.filter(({ t, v }) => !t.loan && kindOf(catOf(t)) === 'expense' && v < 0).map(({ t, v }) => ({ t, v: t.spread ? v : v + sharedBack(t) })).filter(x => x.v < 0).sort((a, b) => a.v - b.v).slice(0, 5);
   const topIn = s.counted.filter(({ t, v }) => !t.loan && kindOf(catOf(t)) === 'income' && v > 0).sort((a, b) => b.v - a.v).slice(0, 5);
   const ovRow = ({ t, v }) => `<li>${catIcon(catOf(t))}<div><div class="desc">${esc(t.desc)}</div><div class="meta"><span>${t.spread ? L('share of {amount} paid {day}', { amount: esc(fmt(-hufOf(t))), day: esc(dayText(t.date)) }) : esc(dayLabel(t.date))} · ${esc(catLabel(catOf(t)))}${t.currency !== BASE && !t.spread ? ` · ${esc(fmt(Math.abs(t.amount), t.currency))}` : ''}</span>${t.spread ? spreadBtn(t) : delBtn(t)}</div></div><span class="amt ${v > 0 ? 'pos' : ''}">${v > 0 ? '+' : ''}${esc(fmt(Math.abs(v)))}</span></li>`;
 
@@ -663,6 +665,7 @@ function renderOverview(view) {
     ${ovSwitch()}
     ${reportButtonsHtml(ui.month, ui.month.slice(0, 4))}
     ${viaQuestionHtml()}
+    ${shareSuggestHtml()}
     ${backupCardHtml()}
     ${bankCardHtml()}
     ${comingUpHtml()}
@@ -702,6 +705,7 @@ function renderOverview(view) {
   wireOvSwitch(view);
   wireReportButtons(view);
   wireBackupCard(view);
+  wireShareSuggest(view);
   wireBank(view);
   view.querySelectorAll('[data-via]').forEach(b => b.onclick = () => setIncomeVia(b.dataset.via === 'yes'));
   wireLoanRows(view);
@@ -880,10 +884,10 @@ function barChart(el, data, isSel, onTap, aria, label = x => x) {
   el.querySelectorAll('[data-i]').forEach(r => r.addEventListener('click', () => onTap(data[+r.dataset.i][0])));
 }
 
-function catSelect(value, attrs = '', cls = 'catsel', withLoan = false) {
+function catSelect(value, attrs = '', cls = 'catsel', withLoan = false, withShare = false) {
   const opt = (c, lbl) => `<option value="${esc(c.name)}" ${c.name === value ? 'selected' : ''}>${esc(lbl)}</option>`;
   const grp = k => catTree(k).map(({ c, sub }) => opt(c, sub ? `${cn(c.parent)} › ${cn(c.name)}` : cn(c.name))).join('');
-  return `<select class="${cls}" ${attrs}>${Object.entries(KIND_LABEL).map(([k, label]) => `<optgroup label="${esc(label)}">${grp(k)}</optgroup>`).join('')}${withLoan ? `<optgroup label="${esc(L('Loans'))}"><option value="__loan">🤝 ${L('Loan or repayment…')}</option></optgroup>` : ''}</select>`;
+  return `<select class="${cls}" ${attrs}>${Object.entries(KIND_LABEL).map(([k, label]) => `<optgroup label="${esc(label)}">${grp(k)}</optgroup>`).join('')}${withLoan ? `<optgroup label="${esc(L('Loans'))}"><option value="__loan">🤝 ${L('Loan or repayment…')}</option>${withShare ? `<option value="__share">👥 ${L('Share of a cost I paid…')}</option>` : ''}</optgroup>` : ''}</select>`;
 }
 
 function renderTransactions(view) {
@@ -969,7 +973,7 @@ function renderTxList() {
       const mark = t.manual ? `<span>${t.pay === 'cash' ? '💵 ' + L('cash') : L('paid another way')}</span>` : t.acct === 'kh' ? '<span class="acctbadge">K&amp;H</span>' : hasAcct('kh') ? '<span class="acctbadge rev">Revolut</span>' : '';
       const ln = t.loan && loanById(t.loan);
       const loanChip = ln ? `<button class="rbtn" data-openloan="${esc(ln.id)}">🤝 ${L(t.loanPay ? (isLent(ln) ? '{name} paid back' : 'paid back {name}') : (isLent(ln) ? 'lent to {name}' : 'borrowed from {name}'), { name: esc(ln.person) })}</button>` : '';
-      html += `<li class="${kindOf(c) === 'ignore' || ln ? 'ignored' : ''}">${catIcon(ln ? LOAN_CAT : c)}<div>${t.manual && !ln ? `<button class="desc editlink" data-edit="${esc(t.id)}">${esc(t.desc)} <span class="muted">✎</span></button>` : `<div class="desc">${esc(t.desc)}</div>`}<div class="meta">${ln ? loanChip : catSelect(c, `data-id="${esc(t.id)}" aria-label="${esc(L('Category'))}"`, 'catsel', true)}${mark}${t.pending ? `<span>⏳ ${L('pending')}</span>` : ''}${rBtn}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}${spreadBtn(t)}${delBtn(t)}</div></div>
+      html += `<li class="${kindOf(c) === 'ignore' || ln ? 'ignored' : ''}">${catIcon(ln ? LOAN_CAT : c)}<div>${t.manual && !ln ? `<button class="desc editlink" data-edit="${esc(t.id)}">${esc(t.desc)} <span class="muted">✎</span></button>` : `<div class="desc">${esc(t.desc)}</div>`}<div class="meta">${ln ? loanChip : shareTarget(t) ? '' : catSelect(c, `data-id="${esc(t.id)}" aria-label="${esc(L('Category'))}"`, 'catsel', true, canBeShare(t))}${ln ? '' : shareChip(t)}${mark}${t.pending ? `<span>⏳ ${L('pending')}</span>` : ''}${rBtn}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}${spreadBtn(t)}${delBtn(t)}</div></div>
         <span class="amt ${t.amount > 0 ? 'pos' : ''}">${t.amount > 0 ? '+' : ''}${esc(fmt(t.amount, t.currency))}</span></li>`;
     }
     if (open) html += `<li class="rdetail">${receiptItemsHtml(r)}</li>`;
@@ -987,6 +991,7 @@ function renderTxList() {
     : `<p class="muted" style="margin-top:.8rem">${L('No matching transactions.')}</p>`) + deletedHtml(del, true);
   wireDeleteButtons($('#txList'));
   wireSpreadButtons($('#txList'));
+  wireShareChips($('#txList'));
   $('#txList').querySelectorAll('[data-toggle]').forEach(b => b.onclick = () => {
     ui.openReceipt = ui.openReceipt === b.dataset.toggle ? null : b.dataset.toggle; renderTxList();
   });
@@ -1015,6 +1020,7 @@ function renderTxList() {
   $('#txList').querySelectorAll('select[data-id]').forEach(sel => sel.addEventListener('change', () => {
     const t = state.txs.find(x => x.id === sel.dataset.id); if (!t) return;
     if (sel.value === '__loan') { sel.value = catOf(t); openLoanForm({ tx: t }); return; }
+    if (sel.value === '__share') { sel.value = catOf(t); openShareForm(t); return; }
     if (t.manual) { t.cat = sel.value; save(); renderTxList(); return; } // own entries: no rule needed
     openMoveChoice(t, sel.value);
   }));
