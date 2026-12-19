@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.42';
+const APP_VERSION = '1.43';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals

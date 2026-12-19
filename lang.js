@@ -1047,4 +1047,9 @@ L10N_DATA = {
 "e.g. dinner with Anna and Peter": ["pl. vacsora Annával és Péterrel", "z. B. Abendessen mit Anna und Peter"],
 "Only for you. It shows under the transaction, and search finds it.": ["Csak neked. A tranzakció alatt látszik, és a keresés is megtalálja.", "Nur für dich. Sie steht unter der Buchung, und die Suche findet sie."],
 "Remove": ["Törlés", "Entfernen"],
+"The piggy drives off in a red convertible while money rains down": ["A malac elhajt egy piros kabrióval, közben hullik a pénz", "Das Schweinchen fährt im roten Cabrio davon, während Geld vom Himmel regnet"],
+"The piggy plays a sad tune on the violin for coins": ["A malac szomorú dallamot hegedül aprópénzért", "Das Schweinchen spielt für Münzen ein trauriges Lied auf der Geige"],
+"WILL OINK": ["RÖFÖGÖK", "GRUNZE"],
+"FOR COINS": ["APRÓÉRT", "FÜR MÜNZEN"],
+"Tap to close": ["Koppints a bezáráshoz", "Tippen zum Schließen"],
 };

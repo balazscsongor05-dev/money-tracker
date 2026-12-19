@@ -2,8 +2,8 @@
 /* Money Tracker – the piggy bank on the Wealth tab.
    It gets fatter as net worth grows toward the goal (state.goal, HUF) and is at its fattest at the goal.
    Happy when net worth is up on the end of last month, sad when it is down.
-   Double tap: happy → "Oink oink!" and a dollar rain over the screen for 5 seconds;
-               sad   → it puts a cup down, plays a sad tune on the violin, sheds a tear and gets a penny. */
+   Double tap: a scene over the whole screen (pigscene.js): happy → off in a red convertible under a dollar rain;
+               sad → busking on the violin by a brick wall, coins dropping into its hat. */
 
 const PIG_LINE = '#7A2E4F';
 
@@ -111,7 +111,7 @@ function oinkSound() {
     o.connect(f); f.connect(g); g.connect(c.destination); o.start(t); o.stop(t + 0.3);
   });
 }
-function violinSound() {
+function violinSound(withClink = true) {
   const c = pigCtx(); if (!c) return;
   const beat = 0.55, song = [[659.3, 1], [587.3, 0.5], [523.3, 0.5], [493.9, 1], [440, 1.5], [523.3, 0.5], [493.9, 0.5], [440, 0.5], [415.3, 1], [440, 2]];
   let t = c.currentTime + 0.3;
@@ -125,6 +125,7 @@ function violinSound() {
     o.start(t); lfo.start(t); o.stop(t + len + 0.15); lfo.stop(t + len + 0.15);
     t += len;
   }
+  if (!withClink) return;
   const k = c.currentTime + 3.2; // the penny lands in the cup
   for (const hz of [2400, 3600]) {
     const o = c.createOscillator(), g = c.createGain();
@@ -154,16 +155,8 @@ function mountPiggy(el, f, mood) {
   const later = (ms, fn) => timers.push(setTimeout(fn, ms));
   const perform = () => {
     if (act) return;
-    if (mood !== 'sad') {
-      oinkSound(); act = 'oink'; draw();
-      const bubble = document.createElement('div'); bubble.className = 'oink'; bubble.textContent = L('Oink oink!');
-      el.appendChild(bubble);
-      later(700, () => dollarRain(5000));
-      later(1900, () => { act = null; draw(); });
-    } else {
-      violinSound(); act = 'violin'; draw();
-      later(6400, () => { act = null; draw(); });
-    }
+    act = mood !== 'sad' ? 'oink' : 'still'; draw();
+    playPigScene(mood, () => { timers.forEach(clearTimeout); timers = []; later(300, () => { act = null; draw(); }); });
   };
   el.onclick = () => { const now = Date.now(); if (now - last < 400) { last = 0; perform(); } else last = now; };
   el.ondblclick = e => e.preventDefault();
