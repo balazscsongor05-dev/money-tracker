@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.41';
+const APP_VERSION = '1.42';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -663,7 +663,7 @@ function renderOverview(view) {
   // A bill friends paid part of counts with your part only.
   const top = s.counted.filter(({ t, v }) => !t.loan && kindOf(catOf(t)) === 'expense' && v < 0).map(({ t, v }) => ({ t, v: t.spread ? v : v + sharedBack(t) })).filter(x => x.v < 0).sort((a, b) => a.v - b.v).slice(0, 5);
   const topIn = s.counted.filter(({ t, v }) => !t.loan && kindOf(catOf(t)) === 'income' && v > 0).sort((a, b) => b.v - a.v).slice(0, 5);
-  const ovRow = ({ t, v }) => `<li>${catIcon(catOf(t))}<div><div class="desc">${esc(t.desc)}</div><div class="meta"><span>${t.spread ? L('share of {amount} paid {day}', { amount: esc(fmt(-hufOf(t))), day: esc(dayText(t.date)) }) : esc(dayLabel(t.date))} · ${esc(catLabel(catOf(t)))}${t.currency !== BASE && !t.spread ? ` · ${esc(fmt(Math.abs(t.amount), t.currency))}` : ''}</span>${t.spread ? spreadBtn(t) : delBtn(t)}</div></div><span class="amt ${v > 0 ? 'pos' : ''}">${v > 0 ? '+' : ''}${esc(fmt(Math.abs(v)))}</span></li>`;
+  const ovRow = ({ t, v }) => `<li>${catIcon(catOf(t))}<div><div class="desc">${esc(t.desc)}</div>${t.note ? `<div class="notetxt">📝 ${esc(t.note)}</div>` : ''}<div class="meta"><span>${t.spread ? L('share of {amount} paid {day}', { amount: esc(fmt(-hufOf(t))), day: esc(dayText(t.date)) }) : esc(dayLabel(t.date))} · ${esc(catLabel(catOf(t)))}${t.currency !== BASE && !t.spread ? ` · ${esc(fmt(Math.abs(t.amount), t.currency))}` : ''}</span>${t.spread ? spreadBtn(t) : delBtn(t)}</div></div><span class="amt ${v > 0 ? 'pos' : ''}">${v > 0 ? '+' : ''}${esc(fmt(Math.abs(v)))}</span></li>`;
 
   const live = ui.month === curM ? bankTotalNow() : null; // this month, with a live bank: what you have comes first
   view.innerHTML = `
@@ -952,7 +952,7 @@ function renderTxList() {
   const recOf = {}; state.receipts.forEach(r => { if (r.txId) recOf[r.txId] = r; });
   const itemHit = r => r && nq && r.items.some(it => norm(it.name).includes(nq) || norm(it.product).includes(nq));
   const rows = monthStats(ui.month).txs
-    .filter(t => (!ui.catFilter || inCat(t, ui.catFilter)) && (!ui.acctFilter || srcOf(t) === ui.acctFilter) && (!q || t.desc.toLowerCase().includes(q) || itemHit(recOf[t.id])))
+    .filter(t => (!ui.catFilter || inCat(t, ui.catFilter)) && (!ui.acctFilter || srcOf(t) === ui.acctFilter) && (!q || t.desc.toLowerCase().includes(q) || (t.note || '').toLowerCase().includes(q) || itemHit(recOf[t.id])))
     .map(t => ({ t, r: recOf[t.id], date: t.date }));
   // Receipts whose Revolut payment isn't imported yet (or that were paid in cash) are listed on their own.
   const txIds = new Set(state.txs.map(t => t.id));
@@ -978,7 +978,7 @@ function renderTxList() {
       const mark = t.manual ? `<span>${t.pay === 'cash' ? '💵 ' + L('cash') : L('paid another way')}</span>` : t.acct === 'kh' ? '<span class="acctbadge">K&amp;H</span>' : hasAcct('kh') ? '<span class="acctbadge rev">Revolut</span>' : '';
       const ln = t.loan && loanById(t.loan);
       const loanChip = ln ? `<button class="rbtn" data-openloan="${esc(ln.id)}">🤝 ${L(t.loanPay ? (isLent(ln) ? '{name} paid back' : 'paid back {name}') : (isLent(ln) ? 'lent to {name}' : 'borrowed from {name}'), { name: esc(ln.person) })}</button>` : '';
-      html += `<li class="${kindOf(c) === 'ignore' || ln ? 'ignored' : ''}">${catIcon(ln ? LOAN_CAT : c)}<div>${t.manual && !ln ? `<button class="desc editlink" data-edit="${esc(t.id)}">${esc(t.desc)} <span class="muted">✎</span></button>` : `<div class="desc">${esc(t.desc)}</div>`}<div class="meta">${ln ? loanChip : shareTarget(t) ? '' : catSelect(c, `data-id="${esc(t.id)}" aria-label="${esc(L('Category'))}"`, 'catsel', true, canBeShare(t))}${ln ? '' : shareChip(t)}${mark}${t.pending ? `<span>⏳ ${L('pending')}</span>` : ''}${rBtn}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}${spreadBtn(t)}${delBtn(t)}</div></div>
+      html += `<li class="${kindOf(c) === 'ignore' || ln ? 'ignored' : ''}">${catIcon(ln ? LOAN_CAT : c)}<div>${t.manual && !ln ? `<button class="desc editlink" data-edit="${esc(t.id)}">${esc(t.desc)} <span class="muted">✎</span></button>` : `<div class="desc">${esc(t.desc)}</div>`}${noteLine(t)}<div class="meta">${ln ? loanChip : shareTarget(t) ? '' : catSelect(c, `data-id="${esc(t.id)}" aria-label="${esc(L('Category'))}"`, 'catsel', true, canBeShare(t))}${ln ? '' : shareChip(t)}${mark}${t.pending ? `<span>⏳ ${L('pending')}</span>` : ''}${rBtn}${foreign && huf != null ? `<span>≈ ${esc(fmt(huf))}</span>` : ''}${spreadBtn(t)}${noteBtn(t)}${delBtn(t)}</div></div>
         <span class="amt ${t.amount > 0 ? 'pos' : ''}">${t.amount > 0 ? '+' : ''}${esc(fmt(t.amount, t.currency))}</span></li>`;
     }
     if (open) html += `<li class="rdetail">${receiptItemsHtml(r)}</li>`;
@@ -997,6 +997,7 @@ function renderTxList() {
   wireDeleteButtons($('#txList'));
   wireSpreadButtons($('#txList'));
   wireShareChips($('#txList'));
+  $('#txList').querySelectorAll('[data-note]').forEach(b => b.onclick = () => openNoteForm(state.txs.find(x => x.id === b.dataset.note)));
   $('#txList').querySelectorAll('[data-toggle]').forEach(b => b.onclick = () => {
     ui.openReceipt = ui.openReceipt === b.dataset.toggle ? null : b.dataset.toggle; renderTxList();
   });
@@ -1029,6 +1030,23 @@ function renderTxList() {
     if (t.manual) { t.cat = sel.value; save(); renderTxList(); return; } // own entries: no rule needed
     openMoveChoice(t, sel.value);
   }));
+}
+// A short note to yourself on any transaction: shown under it, found by search.
+const noteLine = t => (t.note ? `<button class="notetxt editlink" data-note="${esc(t.id)}">📝 ${esc(t.note)}</button>` : '');
+const noteBtn = t => (t.note ? '' : `<button class="rbtn" data-note="${esc(t.id)}" aria-label="${esc(L('Add a note to {name}', { name: t.desc }))}">📝 ${L('Note')}</button>`);
+function openNoteForm(t) {
+  if (!t) return;
+  sheet.show(`
+    <h2>📝 ${L('Note')}</h2>
+    <p class="small"><b>${esc(t.desc)}</b> · ${esc(fmt(t.amount, t.currency))} · ${esc(dayText(t.date))}</p>
+    <input id="nText" class="field" maxlength="140" enterkeyhint="done" value="${esc(t.note || '')}" placeholder="${esc(L('e.g. dinner with Anna and Peter'))}">
+    <p class="hint">${L('Only for you. It shows under the transaction, and search finds it.')}</p>
+    <div class="row2 sticky-actions"><button id="nDel">${t.note ? L('Remove') : L('Cancel')}</button><button class="primary" id="nSave">${L('Save')}</button></div>`);
+  const inp = $('#nText'); inp.focus();
+  const done = note => { if (note) t.note = note; else delete t.note; save(); sheet.hide(); render(); };
+  $('#nSave').onclick = () => done(inp.value.replace(/\s+/g, ' ').trim().slice(0, 140));
+  inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#nSave').click(); } };
+  $('#nDel').onclick = () => (t.note ? done('') : sheet.hide());
 }
 // Moving a transaction to another category: only this one, all from the same place (a rule, also for future
 // imports), or cancel. Same keyword as quick sort, so "Lidl 1234 Budapest" and "Lidl 5678" count as one place.

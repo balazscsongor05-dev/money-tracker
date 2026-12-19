@@ -13,21 +13,24 @@ const yourPart = e => -(hufOf(e) || 0) - sharedBack(e);
 // Money in that could be a friend's share: not your own money moving, not a loan, not salary or interest.
 const canBeShare = t => !t.excluded && !t.loan && (hufOf(t) || 0) > 0 && t.acct !== 'savings' && !NOT_SHARE_TYPES.includes(t.type) && !isOwn(t);
 // A payment that can be shared: spending, not a loan, still with something left of it.
+// The day you paid: a K&H card payment not booked yet can carry a later date (its value date) than the day it happened.
+const paidDay = e => (e.pending && e.seen && e.seen < e.date ? e.seen : e.date);
 const canBeShared = e => !e.excluded && !e.loan && !e.shareOf && (hufOf(e) || 0) < 0 && kindOf(catOf(e)) === 'expense';
 
 function expenseCands(t) {
   const v = hufOf(t) || 0;
-  return state.txs.filter(e => canBeShared(e) && e.date >= shiftDay(t.date, -31) && e.date <= shiftDay(t.date, 2) && yourPart(e) + (t.shareOf === e.id ? v : 0) >= v)
+  return state.txs.filter(e => canBeShared(e) && paidDay(e) >= shiftDay(t.date, -31) && paidDay(e) <= shiftDay(t.date, 2) && yourPart(e) + (t.shareOf === e.id ? v : 0) >= v)
     .sort((a, b) => Math.abs(dayNum(a.date) - dayNum(t.date)) - Math.abs(dayNum(b.date) - dayNum(t.date)) || hufOf(a) - hufOf(b))
     .slice(0, 10);
 }
 // Other money in around that payment: the other friends' shares.
-const otherIncoming = (e, not) => state.txs.filter(x => x !== not && canBeShare(x) && (!x.shareOf || x.shareOf === e.id) && x.date >= e.date && x.date <= shiftDay(e.date, 14))
+const otherIncoming = (e, not) => state.txs.filter(x => x !== not && canBeShare(x) && (!x.shareOf || x.shareOf === e.id) && x.date >= shiftDay(paidDay(e), -1) && x.date <= shiftDay(paidDay(e), 14))
   .sort((a, b) => a.date.localeCompare(b.date)).slice(0, 10);
 
 /* ---------- Suggestions: "did friends pay you back for this?" ----------
-   A transfer in from someone, 0–7 days after a payment of yours, that is about a whole fraction of it
-   (a half, a third … a tenth, friends round up). Grouped by payment. */
+   A transfer in from someone, 0–7 days after a payment of yours (or the day before, when the bank dates the payment
+   a day late), that is about a fraction of it: one share (a half, a third … a tenth) or a few shares from one
+   friend paying for others too (two thirds, three quarters…). Friends round up. Grouped by payment. */
 function shareSuggestions() {
   const no = new Set(state.shareNo || []), from = shiftDay(todayISO(), -60), groups = new Map();
   for (const t of state.txs) {
@@ -35,14 +38,19 @@ function shareSuggestions() {
     const v = hufOf(t);
     let best = null;
     for (const e of state.txs) {
-      if (e.date > t.date || e.date < shiftDay(t.date, -7) || !canBeShared(e)) continue;
+      const d = paidDay(e);
+      if (d > shiftDay(t.date, 1) || d < shiftDay(t.date, -7) || !canBeShared(e)) continue;
       const E = -hufOf(e);
-      if (E < 2 * v * 0.94 || yourPart(e) < v) continue;
-      const k = Math.round(E / v);
-      if (k < 2 || k > 10 || Math.abs(E / k - v) > Math.max(0.06 * E / k, 150)) continue;
-      if (!best || e.date > best.date) best = e;
+      if (v >= E * 0.97 || yourPart(e) < v) continue;
+      const fits = (j, k) => Math.abs(E * j / k - v) <= Math.max(0.06 * E / k, 150);
+      let ok = false;
+      for (let k = 2; k <= 10 && !ok; k++) for (let j = 1; j < k && j <= (k <= 6 ? k - 1 : 1); j++) if (fits(j, k)) { ok = true; break; }
+      if (!ok) continue;
+      if (!best || d > paidDay(best)) best = e;
     }
-    if (best) { if (!groups.has(best)) groups.set(best, []); groups.get(best).push(t); }
+    if (!best) continue;
+    const g = groups.get(best) || [];
+    if (g.reduce((a, x) => a + hufOf(x), 0) + v <= yourPart(best)) { g.push(t); groups.set(best, g); } // never more than the bill
   }
   return [...groups].map(([e, ts]) => ({ e, ts }));
 }
@@ -51,7 +59,7 @@ function shareSuggestHtml() {
   if (!list.length) return '';
   return `<section class="card ask"><h2>👥 ${L('Did friends pay you back?')}</h2><ul class="list">${list.map(({ e, ts }, i) => {
     const sum = ts.reduce((a, t) => a + hufOf(t), 0);
-    return `<li class="suggest-row"><div>${L('You paid <b>{desc}</b> ({amount}, {day}). Are these their shares?', { desc: esc(tidyName(e.desc) || e.desc), amount: esc(fmt(-hufOf(e))), day: esc(dayText(e.date)) })}</div>
+    return `<li class="suggest-row"><div>${L('You paid <b>{desc}</b> ({amount}, {day}). Are these their shares?', { desc: esc(tidyName(e.desc) || e.desc), amount: esc(fmt(-hufOf(e))), day: esc(dayText(paidDay(e))) })}</div>
       <ul class="small sharelist">${ts.map(t => `<li>+${esc(fmt(hufOf(t)))} · ${esc(t.desc)} · ${esc(dayText(t.date))}</li>`).join('')}</ul>
       <div class="small muted">${L('Your part would be {amount}.', { amount: esc(fmt(yourPart(e) - sum)) })}</div>
       <div class="row2"><button data-shno="${i}">${L('No')}</button><button class="primary" data-shyes="${i}">${L('Yes')}</button></div></li>`;

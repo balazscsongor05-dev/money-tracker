@@ -425,3 +425,5 @@ details.deleted summary { color: var(--muted); font-size: .9rem; cursor: pointer
 .herolink { width: 100%; margin-top: .8rem; padding: .6rem .7rem; background: rgba(255,255,255,.12); border: 0; color: inherit; font-size: .85rem; text-align: left; position: relative; z-index: 1; }
 .sharelist { margin: .4rem 0 .3rem 1rem; padding: 0; }
 .sharelist li { padding: .1rem 0; border: 0; }
+.notetxt { font-size: .85rem; color: var(--muted); font-style: italic; margin-top: .1rem; overflow-wrap: anywhere; }
+button.notetxt { display: block; }
