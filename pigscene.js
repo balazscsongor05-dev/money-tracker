@@ -1,11 +1,11 @@
 'use strict';
-/* Money Tracker – the piggy's two scenes, played over the screen when you double tap the pig on the Wealth tab.
-   Happy (net worth up on the end of last month, so closer to the goal): the pig in a pinstripe suit puts on
-   sunglasses, lights a cigar, oinks, jumps into a red convertible where two lady pigs wait in the back, and they drive
-   off while dollars rain down. Sad: the pig sits by a brick wall at night in a beanie and a patched coat, crying,
-   playing the violin; coins drop into the top hat in front of him, next to a "Will oink for coins" sign.
-   Everything is drawn here (SVG + CSS animation in style.css, sounds made on the phone): no picture files.
-   Tap anywhere to close. */
+/* Money Tracker – the piggy mascot on the Wealth tab, drawn after the user's two pictures (pig ideas folder).
+   It sits in its card in the scene that fits the mood and gets fatter as net worth nears the goal (f, 0–1).
+   Happy (net worth up on the end of last month): beside a red convertible, two lady pigs waving in the back.
+     Double tap: sunglasses on, a cigar, "Oink oink!", he jumps in and they drive off under a dollar rain.
+   Sad: by a brick wall at night in a beanie and a patched coat, crying, violin, top hat, "Will oink for coins".
+     Double tap: he plays a sad tune and coins drop into the hat.
+   SVG + CSS animation (style.css: .ps-play runs the double-tap part), sounds made on the phone: no files. */
 
 const PS_LINE = '#6E3440', PS_SKIN = '#F6B0BC', PS_SKIN2 = '#EE93A6';
 
@@ -45,7 +45,8 @@ function psHead(kind, scarf = '#F4D35E') {
 }
 
 /* ---------- Happy: off in the red convertible ---------- */
-function happySceneSvg() {
+function happySceneSvg(f = 0) {
+  const sx = Math.round((0.82 + 0.4 * f) * 100) / 100, arm = Math.round((sx - 1) * 30);
   const palm = (x, h, s) => `<g transform="translate(${x} ${205 - h}) scale(${s})"><path d="M0 0Q-6 ${h / 2} 2 ${h}" fill="none" stroke="#8B6A44" stroke-width="7" stroke-linecap="round"/>
     <g fill="#3E8E4E">${[-150, -110, -60, -20, 20, 70].map(a => `<path d="M0 0Q${Math.round(Math.cos(a * Math.PI / 180) * 26)} ${Math.round(Math.sin(a * Math.PI / 180) * 26) - 8} ${Math.round(Math.cos(a * Math.PI / 180) * 44)} ${Math.round(Math.sin(a * Math.PI / 180) * 44) + 10}Q${Math.round(Math.cos(a * Math.PI / 180) * 22)} ${Math.round(Math.sin(a * Math.PI / 180) * 22) + 4} 0 0Z"/>`).join('')}</g></g>`;
   const wheel = x => `<g transform="translate(${x} 246)"><circle r="25" fill="#3A1212"/><circle r="21" fill="#2B2B2E"/><circle r="15" fill="#D9DCE0" stroke="#8C9096" stroke-width="2"/>
@@ -55,14 +56,14 @@ function happySceneSvg() {
     ${psHead('lady', scarf)}</g>`;
   // Pinstripe suit, gold tie: the boss, head at 0,0 (radius 24 after scaling)
   const boss = `<g class="ps-boss">
-    <g transform="translate(0 0)">
+    <g class="ps-breathe">
       <path d="M-16 74L-18 94M14 74L16 94" stroke="#2A2A33" stroke-width="13" stroke-linecap="round"/>
       <ellipse cx="-19" cy="96" rx="9" ry="5" fill="#6A3B2E"/><ellipse cx="17" cy="96" rx="9" ry="5" fill="#6A3B2E"/>
-      <path d="M-30 30Q-36 58 -26 78Q0 88 26 78Q36 58 30 30Q16 18 0 18Q-16 18 -30 30Z" fill="#2E2E38" stroke="#17171D" stroke-width="2.4"/>
-      <path d="M-18 26V80M-8 22V84M2 22V84M12 22V82M22 26V78" stroke="#4C4C5A" stroke-width="1.2"/>
+      <g transform="scale(${sx} 1)"><path d="M-30 30Q-36 58 -26 78Q0 88 26 78Q36 58 30 30Q16 18 0 18Q-16 18 -30 30Z" fill="#2E2E38" stroke="#17171D" stroke-width="2.4"/>
+      <path d="M-18 26V80M-8 22V84M2 22V84M12 22V82M22 26V78" stroke="#4C4C5A" stroke-width="1.2"/></g>
       <path d="M-10 20L0 44L10 20Z" fill="#fff"/><path d="M-3 24L3 24L4 46L0 52L-4 46Z" fill="#E2B53A" stroke="#9A7417" stroke-width="1"/>
-      <g class="ps-arm"><path d="M28 32Q44 46 40 62" fill="none" stroke="#2E2E38" stroke-width="11" stroke-linecap="round"/><ellipse cx="40" cy="66" rx="6" ry="5" fill="#7A4A3A"/></g>
-      <path d="M-28 32Q-42 48 -36 62" fill="none" stroke="#2E2E38" stroke-width="11" stroke-linecap="round"/><ellipse cx="-36" cy="66" rx="6" ry="5" fill="#7A4A3A"/>
+      <g transform="translate(${arm} 0)"><g class="ps-arm"><path d="M28 32Q44 46 40 62" fill="none" stroke="#2E2E38" stroke-width="11" stroke-linecap="round"/><ellipse cx="40" cy="66" rx="6" ry="5" fill="#7A4A3A"/></g></g>
+      <g transform="translate(${-arm} 0)"><path d="M-28 32Q-42 48 -36 62" fill="none" stroke="#2E2E38" stroke-width="11" stroke-linecap="round"/><ellipse cx="-36" cy="66" rx="6" ry="5" fill="#7A4A3A"/></g>
       <g transform="scale(.6)">${psHead('boss')}</g>
       <g class="ps-glasses"><g transform="scale(.6)"><path d="M-29 -14H-3L-5 0Q-8 8 -17 8Q-27 8 -29 -2Z" fill="#2B2320" stroke="#C99A2E" stroke-width="2"/><path d="M29 -14H3L5 0Q8 8 17 8Q27 8 29 -2Z" fill="#2B2320" stroke="#C99A2E" stroke-width="2"/><path d="M-3 -11Q0 -14 3 -11" fill="none" stroke="#C99A2E" stroke-width="2"/><path d="M-24 -10l6 0M8 -10l6 0" stroke="#fff" stroke-width="2" opacity=".5"/></g></g>
       <g class="ps-cigar"><rect x="6" y="15" width="22" height="5.5" rx="2.5" fill="#7B4A26" transform="rotate(-12 6 18)"/><circle cx="28" cy="13" r="2.8" fill="#FF8A2B"/>
@@ -96,7 +97,8 @@ function happySceneSvg() {
 }
 
 /* ---------- Sad: busking by the wall ---------- */
-function sadSceneSvg() {
+function sadSceneSvg(f = 0) {
+  const sx = Math.round((0.82 + 0.4 * f) * 100) / 100;
   const bricks = [];
   for (let r = 0; r < 12; r++) for (let c = -1; c < 11; c++) bricks.push(`<rect x="${c * 30 + (r % 2) * 15}" y="${r * 18}" width="28" height="16" rx="1.5" fill="${['#9A5138', '#8E4A33', '#A35A3E', '#874431'][(r * 7 + c * 3) % 4]}"/>`);
   const cobbles = [];
@@ -116,9 +118,9 @@ function sadSceneSvg() {
     <path d="M262 58H278L274 84H266Z" fill="#FFE08A" stroke="#2A2A2A" stroke-width="2.4"/><path d="M260 58L270 48L280 58Z" fill="#2A2A2A"/>
     <rect y="214" width="400" height="30" fill="#9B958B"/><path d="M0 214H400" stroke="#B7B1A6" stroke-width="3"/>
     <rect y="244" width="400" height="56" fill="#5E5A55"/>${cobbles.join('')}
-    <g transform="translate(118 0)">
-      <path d="M-36 230Q-60 222 -54 196Q-50 150 -8 146Q40 146 46 196Q50 226 30 232Z" fill="#7A5733" stroke="${PS_LINE}" stroke-width="2.6"/>
-      <path d="M-40 196l14 -3 3 14 -14 3Z" fill="#8F6B3E" stroke="#4E3820" stroke-width="1.4" stroke-dasharray="3 2"/><path d="M20 212l14 -2 2 12 -14 2Z" fill="#65482A" stroke="#4E3820" stroke-width="1.4" stroke-dasharray="3 2"/>
+    <g transform="translate(118 0)"><g class="ps-breathe">
+      <g transform="translate(-4 232) scale(${sx} 1) translate(4 -232)"><path d="M-36 230Q-60 222 -54 196Q-50 150 -8 146Q40 146 46 196Q50 226 30 232Z" fill="#7A5733" stroke="${PS_LINE}" stroke-width="2.6"/>
+      <path d="M-40 196l14 -3 3 14 -14 3Z" fill="#8F6B3E" stroke="#4E3820" stroke-width="1.4" stroke-dasharray="3 2"/><path d="M20 212l14 -2 2 12 -14 2Z" fill="#65482A" stroke="#4E3820" stroke-width="1.4" stroke-dasharray="3 2"/></g>
       <ellipse cx="-26" cy="236" rx="18" ry="9" fill="${PS_SKIN}" stroke="${PS_LINE}" stroke-width="2.4"/><ellipse cx="26" cy="236" rx="18" ry="9" fill="${PS_SKIN}" stroke="${PS_LINE}" stroke-width="2.4"/>
       <ellipse cx="-40" cy="236" rx="7" ry="8" fill="#6A3B2E"/><ellipse cx="40" cy="236" rx="7" ry="8" fill="#6A3B2E"/>
       <path d="M-56 226q-14 -2 -10 -10q6 -4 6 4" fill="none" stroke="${PS_SKIN2}" stroke-width="4" stroke-linecap="round"/>
@@ -132,7 +134,7 @@ function sadSceneSvg() {
       <g transform="translate(44 176) rotate(56)"><g class="ps-bow"><path d="M-30 0H52" stroke="#5A3520" stroke-width="3" stroke-linecap="round"/><path d="M-28 4H50" stroke="#F3EBD8" stroke-width="1.2"/></g></g>
       <path d="M-30 168Q-14 190 18 174" fill="none" stroke="#7A5733" stroke-width="14" stroke-linecap="round"/><ellipse cx="20" cy="172" rx="7" ry="6" fill="#6A3B2E"/>
       <path d="M36 150Q60 156 70 168" fill="none" stroke="#7A5733" stroke-width="14" stroke-linecap="round"/><ellipse cx="72" cy="170" rx="7" ry="6" fill="#6A3B2E"/>
-    </g>
+    </g></g>
     <g fill="#fff" stroke="${PS_LINE}" stroke-width="1" font-weight="800"><text class="ps-note" x="196" y="126" font-size="22">♪</text><text class="ps-note" x="214" y="112" font-size="18" style="animation-delay:.9s">♫</text><text class="ps-note" x="200" y="100" font-size="16" style="animation-delay:1.7s">♪</text></g>
     <g transform="translate(236 0)">
       <ellipse cx="0" cy="262" rx="34" ry="10" fill="#1B1B20" stroke="#000" stroke-width="2"/>
@@ -171,32 +173,4 @@ function clinkSound(at) {
   }
 }
 
-/* ---------- Playing a scene over the screen ---------- */
-let pigSceneOpen = null;
-function playPigScene(mood, onEnd) {
-  if (pigSceneOpen) return;
-  const happy = mood !== 'sad', box = document.createElement('div');
-  box.className = 'pigstage ' + (happy ? 'ps-happy' : 'ps-sad');
-  box.innerHTML = `<div class="pigscene">${happy ? happySceneSvg() : sadSceneSvg()}</div><p class="pigstage-hint">${esc(L('Tap to close'))}</p>`;
-  document.body.appendChild(box);
-  const timers = [];
-  const close = () => {
-    if (!pigSceneOpen) return;
-    pigSceneOpen = null; timers.forEach(clearTimeout);
-    box.classList.add('done'); setTimeout(() => box.remove(), 400);
-    const r = document.querySelector('.rain'); if (r) { r.classList.add('done'); setTimeout(() => r.remove(), 600); }
-    if (onEnd) onEnd();
-  };
-  pigSceneOpen = close;
-  box.onclick = close;
-  if (happy) {
-    timers.push(setTimeout(oinkSound, 1000));
-    engineSound(2.9);
-    timers.push(setTimeout(() => dollarRain(4600), 3300));
-    timers.push(setTimeout(close, 8200));
-  } else {
-    violinSound(false);
-    [1.6, 3.3, 5].forEach(s => clinkSound(s + 0.75));
-    timers.push(setTimeout(close, 7600));
-  }
-}
+const pigSceneSvg = (f, mood) => (mood === 'sad' ? sadSceneSvg(f) : happySceneSvg(f));

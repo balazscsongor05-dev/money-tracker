@@ -1,9 +1,8 @@
 'use strict';
-/* Money Tracker – the piggy bank on the Wealth tab.
+/* Money Tracker – the piggy on the Wealth tab: mounting it and its sounds. It is drawn by pigscene.js (after the
+   user's pictures); the older piggy-bank drawing (pigSvg) is kept below but no longer shown.
    It gets fatter as net worth grows toward the goal (state.goal, HUF) and is at its fattest at the goal.
-   Happy when net worth is up on the end of last month, sad when it is down.
-   Double tap: a scene over the whole screen (pigscene.js): happy → off in a red convertible under a dollar rain;
-               sad → busking on the violin by a brick wall, coins dropping into its hat. */
+   Happy when net worth is up on the end of last month, sad when it is down. Double tap plays its scene in place. */
 
 const PIG_LINE = '#7A2E4F';
 
@@ -150,13 +149,17 @@ function dollarRain(ms = 5000) {
 /* ---------- The piggy on the page ---------- */
 // el: the box to draw in. f: 0–1 of the goal. mood: 'happy' | 'sad'.
 function mountPiggy(el, f, mood) {
-  let act = null, last = 0, timers = [];
-  const draw = () => { el.innerHTML = pigSvg(f, mood, act); };
-  const later = (ms, fn) => timers.push(setTimeout(fn, ms));
+  let playing = false, last = 0;
+  const happy = mood !== 'sad';
+  const draw = () => { el.innerHTML = pigSceneSvg(f, mood); };
+  const later = (ms, fn) => setTimeout(() => { if (el.isConnected) fn(); }, ms);
   const perform = () => {
-    if (act) return;
-    act = mood !== 'sad' ? 'oink' : 'still'; draw();
-    playPigScene(mood, () => { timers.forEach(clearTimeout); timers = []; later(300, () => { act = null; draw(); }); });
+    if (playing) return;
+    playing = true; draw();
+    el.querySelector('svg').classList.add('ps-play');
+    if (happy) { later(1000, oinkSound); engineSound(2.9); later(3300, () => dollarRain(4600)); }
+    else { violinSound(false); [1.6, 3.3, 5].forEach(s => clinkSound(s + 0.75)); }
+    later(happy ? 7800 : 7000, () => { playing = false; el.classList.add('ps-back'); draw(); later(500, () => el.classList.remove('ps-back')); });
   };
   el.onclick = () => { const now = Date.now(); if (now - last < 400) { last = 0; perform(); } else last = now; };
   el.ondblclick = e => e.preventDefault();

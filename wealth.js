@@ -298,7 +298,7 @@ function piggyCardHtml(bs, prevEnd, ms) {
     : diff > 0 ? L('+{amount} since {when}. You are getting closer to your goal!', { amount: fmt(diff), when: since })
     : L('−{amount} since {when}. Your piggy misses those coins.', { amount: fmt(-diff), when: since });
   return `<section class="card hero piggycard">
-    <div class="piggy" id="piggy" role="img" aria-label="${esc(L(diff != null && diff < 0 ? 'Piggy bank, sad. Double tap it.' : 'Piggy bank, happy. Double tap it.'))}"></div>
+    <div class="piggy scene" id="piggy" role="img" aria-label="${esc(L(diff != null && diff < 0 ? 'Piggy bank, sad. Double tap it.' : 'Piggy bank, happy. Double tap it.'))}"></div>
     <p class="hero-hint">${L('Double tap the piggy')}</p>
     <p class="hero-label">${L('Net worth')}</p>
     <p class="hero-big">${esc(fmt(bs.net))}</p>
