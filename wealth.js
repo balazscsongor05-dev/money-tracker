@@ -106,18 +106,6 @@ function pendingBankAt(d, after, acct) {
   return v;
 }
 
-/* ---------- Paid in advance: the not-yet-used part of costs spread over months ---------- */
-function prepaidAt(d) {
-  const md = d.slice(0, 7); let v = 0;
-  for (const t of state.txs) {
-    if (!t.spread || t.excluded || t.date > d) continue;
-    const ms = spreadMonths(t.spread), h = hufOf(t);
-    if (h == null) continue;
-    v += -h * ms.filter(m => m > md).length / ms.length;
-  }
-  return round2(v);
-}
-
 /* ---------- Savings vaults ---------- */
 function savingsFlows() {
   const out = [];
@@ -216,8 +204,6 @@ function balanceSheet(d) {
   }
   const loose = anchoredAt([], inv.loose, d, true);
   if (loose && loose.v) rows.push({ key: 'invest', side: 'a', label: state.items.some(i => i.type === 'invest') ? L('Other investments (put in)') : L('Investments (put in)'), ...loose });
-  const pre = prepaidAt(d);
-  if (pre) rows.push({ key: 'prepaid', side: 'a', label: L('Paid in advance'), v: pre });
   const ln = loansAt(d);
   if (ln.lent || state.loans.some(isLent)) rows.push({ key: 'lent', side: 'a', label: L('Owed to me'), v: ln.lent });
   for (const it of state.items.filter(i => i.type === 'asset')) rows.push({ key: it.id, item: it, side: 'a', label: it.name, ...(itemAt(it, d) || { v: null }) });
@@ -245,7 +231,6 @@ const asOfText = r => {
   if (r.key === 'cash') return r.asOf ? L('counted {day}', { day: dayLabel(r.asOf) }) + (Math.round(r.since) ? ', ' + L('{amount} since', { amount: sgn(r.since) }) : '') : L('tap to count your wallet');
   if (r.key === 'lent' || r.key === 'owe') return L('open loans');
   if (r.key === 'invest') return L('money put in, not its value');
-  if (r.key === 'prepaid') return L('spread costs not used up yet');
   if (r.live) return (r.live.partial ? L('today\'s prices (some from the statement)') : L('today\'s prices')) + (r.since && Math.round(r.since) ? ', ' + L('{amount} put in since {day}', { amount: sgn(r.since), day: dayText(r.asOf) }) : '');
   if (r.est) return L('from your transfers; tap to enter the balance');
   if (!r.asOf) return L('tap to enter');
@@ -296,7 +281,6 @@ function renderWealth(view) {
     else if (k === 'bank:kh') openBankForm('kh', r);
     else if (k === 'bank') openBankForm('revolut', r);
     else if (k === 'invest') openItemForm(null, 'invest');
-    else if (k === 'prepaid') toast(L('Payments you spread over months ({list}): the part for the months still to come.', { list: state.txs.filter(t => t.spread && !t.excluded).map(t => esc(t.desc)).join(', ') }));
     else if (r && r.item) openItemForm(r.item);
   });
 }

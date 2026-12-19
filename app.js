@@ -1,6 +1,6 @@
 'use strict';
 /* Money Tracker – phone app (Phase 1) */
-const APP_VERSION = '1.39';
+const APP_VERSION = '1.40';
 const IGN = 'Internal (ignored)';
 const BASE = 'HUF'; // all totals are shown in forints
 const CASH = 'Cash'; // category of ATM withdrawals
@@ -778,7 +778,7 @@ function acctChipsHtml() {
 
 /* ---------- Spreading a cost over months ----------
    A payment that covers many months (a yearly gym pass) counts an equal share in each month you pick, in its
-   category. In Wealth the part not used up yet shows as "Paid in advance", so net worth doesn't drop all at once. */
+   category. It only changes how spending is counted: Wealth shows the money as gone on the day you paid. */
 const spreadMonths = sp => { const out = []; for (let m = sp.from; m <= sp.to && out.length < 120; m = addMonths(m, 1)) out.push(m); return out; };
 const canSpread = t => !t.loan && !t.excluded && !(t.manual && t.pay === 'cash') && catOf(t) !== CASH && kindOf(catOf(t)) === 'expense' && t.amount < 0;
 function spreadIn(m) {
