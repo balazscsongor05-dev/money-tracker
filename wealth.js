@@ -43,7 +43,8 @@ const isBankTx = t => !t.manual && t.acct !== 'savings';
 const hasAcct = a => state.txs.some(t => isBankTx(t) && acctOf(t) === a) || state.bankSnaps.some(s => (s.acct || 'revolut') === a);
 function bankAt(d, acct = 'revolut') {
   const byCur = {};
-  state.txs.forEach((t0, i) => { if (isBankTx(t0) && acctOf(t0) === acct) { const t = t0.bdate ? { ...t0, date: t0.bdate, day: t0.date } : t0; (byCur[t.currency] || (byCur[t.currency] = [])).push({ t, i }); } });
+  // Booked: counts on its booking day. Pending with a later date (K&H): from the day the bank first sent it.
+  state.txs.forEach((t0, i) => { if (isBankTx(t0) && acctOf(t0) === acct) { const t = t0.bdate ? { ...t0, date: t0.bdate, day: t0.seen && t0.seen < t0.date ? t0.seen : t0.date } : t0.pending && t0.seen && t0.seen < t0.date ? { ...t0, date: t0.seen, day: t0.seen } : t0; (byCur[t.currency] || (byCur[t.currency] = [])).push({ t, i }); } });
   const snaps = (state.bankSnaps || []).filter(s => (s.acct || 'revolut') === acct);
   for (const s of snaps) (byCur[s.cur] || (byCur[s.cur] = []));
   let total = 0, asOf = null, known = false, missing = false, byHand = false, live = false, baseFrom = null, baseHand = false;

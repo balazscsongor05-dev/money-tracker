@@ -113,6 +113,8 @@ function applyBankData(data, bank = 'revolut', from = todayISO(), today = todayI
     if (!incoming.some(y => y.id === t.id)) incoming.push(t);
   }
   const ids = new Map(); state.txs.forEach(t => { ids.set(t.id, t); if (t.ebId) ids.set(t.ebId, t); });
+  const firstPending = !link.pendingSeen, handDay = state.bankSnaps.filter(x => mine(x) && x.src === 'manual').map(x => x.date).sort().pop();
+  if (incoming.some(t => t.pending)) link.pendingSeen = true;
   const here = new Set(), added = [], rest = [], 
     days = (a, b) => Math.min(Math.abs(dayNum(a.date) - dayNum(b.date)), a.bdate && b.bdate ? Math.abs(dayNum(a.bdate) - dayNum(b.bdate)) : Infinity);
   const settle = (p, t) => {
@@ -129,6 +131,9 @@ function applyBankData(data, bank = 'revolut', from = todayISO(), today = todayI
     }
     const twin = near(state.txs.filter(x => !x.manual && x.src !== 'eb' && !x.ebId && Math.abs(x.amount - t.amount) < 0.005), 3)[0];
     if (twin) { here.add(twin); if (!t.pending) twin.ebId = t.id; continue; }
+    // Already taken off what you can spend: counts from the day it was first seen, even if its date is later. The first
+    // time K&H's pending ones arrive (1.39), they were already there on the day of a balance you entered.
+    if (t.pending) t.seen = firstPending && handDay && handDay < today ? (t.date < handDay ? t.date : handDay) : today;
     here.add(t); added.push(t); state.txs.push(t);
   }
   // Pending ones the bank no longer shows were released (a hotel deposit, say), unless a statement has them.
